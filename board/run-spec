@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Resolve an agent's run specification from the policy.
+
+    board/run-spec --role coder --difficulty Hard --scope M
+    board/run-spec --role dispatcher
+    board/run-spec --role planner --difficulty Hard --tier 5 --reason "the owner asked"
+
+Prints one JSON object (role, difficulty, scope, defaults_applied, executor
+as {name, kind}, tier, model, effort, depth, decompose, max_words,
+policy_version, and override when --tier is given) and exits 0. Difficulty and Scope match case-insensitively;
+blank or omitted ones take the policy's defaults and are named in
+defaults_applied. The policy is board/policy.toml with the [policy] overrides
+from user/board.toml laid on top (board/config.py). --policy PATH reads that
+file alone, with no overrides (tests, or checking a draft before committing it).
+
+Exit 2: unknown or missing role, unknown difficulty or scope, a --tier the
+role's executor doesn't have, or --tier without --reason (message on stderr,
+nothing on stdout). Exit 1: the policy can't be read or is malformed (a role
+without an executor, an unknown executor, an executor kind that isn't
+implemented, a tier a role uses that its executor lacks), or Python is older
+than 3.11 (no tomllib).
+
+Stdlib only. Offline tests: python3 -I board/test_run_spec.py
+"""
+import argparse
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import config  # noqa: E402  (the settings loader, beside this script)
+
+POLICY = config.POLICY
+ROLES = ("planner", "reviewer", "coder", "checker", "dispatcher")
+MODELS = {"sonnet", "opus", "haiku", "fable"}
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+IMPLEMENTED_KINDS = ("subagent",)  # executor kinds /dispatch can start
+ARTIFACTS = ("plan", "review", "research", "pr", "dispatcher", "checker")
+
+
+class PolicyError(Exception):
+    pass
+
+
+class UsageError(Exception):
+    pass
+
+
+def load_policy(path=None):
+    """The policy, checked. No path: policy.toml plus the user's overrides."""
+    try:
+        policy = config.policy(path)
+    except config.ConfigError as e:
+        raise PolicyError(str(e))
+    try:
+        validate(policy)
+    except (KeyError, TypeError, AttributeError) as e:
+        raise PolicyError("%s is malformed: missing or wrong %s"
+                          % (path or "the policy (policy.toml and your overrides)", e))
+    return policy
+
+
+def validate(policy):
+    """Raise PolicyError (or KeyError/TypeError) unless the policy is complete."""
+    def need(ok, what):
+        if not ok:
+            raise PolicyError("policy is malformed: " + what)
+
+    need(isinstance(policy["version"], int), "version must be an integer")
+    executors = policy["executors"]
+    need(executors, "no executors")
+    for name, ex in executors.items():
+        need(isinstance(ex["kind"], str), "executors.%s.kind must be a string" % name)
+        for n, t in ex["tiers"].items():
+            need(n.isdigit(), "executors.%s: tier %r isn't a number" % (name, n))
+            if ex["kind"] == "subagent":
+                need(t["model"] in MODELS, "executors.%s tier %s: unknown model %r"
+                     % (name, n, t["model"]))
+                need(t["effort"] in EFFORTS, "executors.%s tier %s: unknown effort %r"
+                     % (name, n, t["effort"]))
+
+    def executor_of(who, table):
+        """The role's executor, only if it exists and its kind is implemented."""
+        name = table["executor"]
+        need(isinstance(name, str) and name in executors,
+             "%s: unknown executor %r" % (who, name))
+        need(executors[name]["kind"] in IMPLEMENTED_KINDS,
+             "%s: executor %r has kind %r, which isn't implemented (only %s)"
+             % (who, name, executors[name]["kind"], ", ".join(IMPLEMENTED_KINDS)))
+        return name, executors[name]["tiers"]
+
+    diffs, scopes = policy["difficulties"], policy["scopes"]
+    need(policy["defaults"]["difficulty"] in diffs, "default difficulty")
+    need(policy["defaults"]["scope"] in scopes, "default scope")
+    need(all(s in scopes for s in policy["scope"]["decompose"]), "scope.decompose")
+    for role in ROLES[:-1]:
+        name, tiers = executor_of("roles." + role, policy["roles"][role])
+        for d in diffs:
+            need(str(policy["roles"][role]["tier"][d]) in tiers,
+                 "roles.%s.tier.%s: executor %r has no such tier" % (role, d, name))
+    name, tiers = executor_of("dispatcher", policy["dispatcher"])
+    need(str(policy["dispatcher"]["tier"]) in tiers,
+         "dispatcher.tier: executor %r has no such tier" % name)
+    for d in diffs:
+        for s in scopes:
+            depth = policy["depth"][d][s]
+            words = policy["max_words"][depth]
+            for a in ARTIFACTS:
+                w = words[a]
+                need(isinstance(w, int) and not isinstance(w, bool) and w > 0,
+                     "max_words.%s.%s must be a positive integer" % (depth, a))
+
+
+def pick(value, allowed, default, field, defaults_applied):
+    if value is None or not value.strip():
+        defaults_applied.append(field)
+        return default
+    for a in allowed:
+        if a.lower() == value.strip().lower():
+            return a
+    raise UsageError("unknown %s %r; expected one of %s" % (field, value, ", ".join(allowed)))
+
+
+def resolve(policy, role, difficulty=None, scope=None, tier=None, reason=None):
+    if role not in ROLES:
+        raise UsageError("unknown role %r; expected one of %s" % (role, ", ".join(ROLES)))
+    applied = []
+    d = pick(difficulty, policy["difficulties"], policy["defaults"]["difficulty"],
+             "difficulty", applied)
+    s = pick(scope, policy["scopes"], policy["defaults"]["scope"], "scope", applied)
+    if role == "dispatcher":
+        row, n = policy["dispatcher"], policy["dispatcher"]["tier"]
+    else:
+        row = policy["roles"][role]
+        n = row["tier"][d]
+    ex_name = row["executor"]
+    ex = policy["executors"][ex_name]
+    override = None
+    if tier is not None or reason is not None:
+        if tier is None:
+            raise UsageError("--reason needs --tier")
+        if not reason or not reason.strip():
+            raise UsageError("--tier needs --reason (the explicit exception is the owner's call)")
+        if str(tier) not in ex["tiers"]:
+            raise UsageError("unknown tier %s; executor %r has %s"
+                             % (tier, ex_name, ", ".join(ex["tiers"])))
+        override = {"tier": tier, "from_tier": n, "reason": reason.strip()}
+        n = tier
+    depth = policy["depth"][d][s]
+    spec = {
+        "role": role, "difficulty": d, "scope": s, "defaults_applied": applied,
+        "executor": {"name": ex_name, "kind": ex["kind"]},
+        "tier": n, "model": ex["tiers"][str(n)]["model"],
+        "effort": ex["tiers"][str(n)]["effort"], "depth": depth,
+        "decompose": s in policy["scope"]["decompose"],
+        "max_words": {a: policy["max_words"][depth][a] for a in ARTIFACTS},
+        "policy_version": policy["version"],
+    }
+    if override:
+        spec["override"] = override
+    return spec
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="run-spec", description=__doc__.split("\n\n")[0])
+    p.add_argument("--role", required=True, help=", ".join(ROLES))
+    p.add_argument("--difficulty", help="Routine, Standard, Hard or Moonshot (blank: Standard)")
+    p.add_argument("--scope", help="XS, S, M or L (blank: M)")
+    p.add_argument("--tier", type=int, help="explicit exception: run at this tier (needs --reason)")
+    p.add_argument("--reason", help="why the exception (required with --tier)")
+    p.add_argument("--policy", metavar="PATH",
+                   help="read this policy file alone (for tests, or to try a draft)")
+    args = p.parse_args(argv)  # argparse exits 2 on a missing --role
+    try:
+        policy = load_policy(args.policy)
+    except PolicyError as e:
+        print("run-spec: %s" % e, file=sys.stderr)
+        return 1
+    try:
+        spec = resolve(policy, args.role.strip().lower(), args.difficulty, args.scope,
+                       args.tier, args.reason)
+    except UsageError as e:
+        print("run-spec: %s" % e, file=sys.stderr)
+        return 2
+    print(json.dumps(spec, separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

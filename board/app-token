@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Print a GitHub token for your bot App, limited to one repo.
+#   board/app-token owner/repo
+# The token lasts one hour. The App is the [bot] table in user/board.toml.
+# Its private key (base64 PEM) comes from the macOS Keychain item named there,
+# or from bot.key_command on other systems; it never touches disk here.
+set -euo pipefail
+
+repo=${1:?usage: app-token owner/repo}
+here="$(cd "$(dirname "$0")" && pwd)"
+setting() { python3 "$here/config.py" --get "$1"; }
+
+[[ "$(setting bot.configured)" == true ]] || {
+  echo "no [bot] in user/board.toml: use local mode for $repo (board/README.md, The bot App)" >&2
+  exit 1; }
+app_id=$(setting bot.app_id)
+slug=$(setting bot.slug)
+service=$(setting bot.keychain_service)
+account=$(setting bot.keychain_account)
+key_command=$(setting bot.key_command)
+
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+key() {
+  if [[ -n "$key_command" ]]; then bash -c "$key_command" | base64 -d
+  else security find-generic-password -s "$service" -a "$account" -w | base64 -d
+  fi
+}
+
+now=$(date +%s)
+header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+payload=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now - 60)) $((now + 540)) "$app_id" | b64url)
+sig=$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -sign <(key) | b64url)
+jwt="$header.$payload.$sig"
+
+api() { curl -fsS -H "Authorization: Bearer $1" -H "Accept: application/vnd.github+json" "${@:2}"; }
+
+installation=$(api "$jwt" "https://api.github.com/repos/$repo/installation" 2>/dev/null \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])' 2>/dev/null) || {
+  echo "$slug is not installed on $repo" >&2; exit 1; }
+
+api "$jwt" -X POST "https://api.github.com/app/installations/$installation/access_tokens" \
+  -d "{\"repositories\": [\"${repo#*/}\"]}" \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])'

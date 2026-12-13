@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# Wire Substrate into the agent tools on this machine. Idempotent; never
+# replaces a file or link it didn't create (it reports a conflict and moves on).
+#
+#   ./install             apply
+#   ./install --dry-run   show what would change
+#   ./install --check     change nothing; report what's missing, your settings
+#                         and any drift from the template (exit 1 if something
+#                         needs attention)
+#   ./install --bundle    also write dist/substrate-bundle.md: AGENTS.md, your
+#                         USER.md, systems and notes, and the board's docs in
+#                         one file, for a tool that can't read local files.
+#                         It contains your private notes: don't share it.
+#
+# What it does:
+#   1. Creates user/ from examples/user/ if you have none (your private
+#      folder; git ignores it).
+#   2. Links ~/.substrate to this clone, so every path is the same wherever
+#      the clone lives.
+#   3. Claude Code: imports AGENTS.md and user/USER.md from ~/.claude/CLAUDE.md.
+#   4. Codex: links ~/.codex/AGENTS.md to AGENTS.md (which tells it to read
+#      USER.md).
+#   5. Skills: links every skill in skills/, in user/skills/ and listed in
+#      user/skills.txt into ~/.claude/skills/ and ~/.agents/skills/.
+#   6. Agent definitions: links board/agents/*.md into ~/.claude/agents/
+#      (start a new Claude Code session after one is added).
+set -euo pipefail
+
+SUBSTRATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+LINK="$HOME/.substrate"
+USER_DIR="$SUBSTRATE/user"
+CLAUDE_MD="$HOME/.claude/CLAUDE.md"
+CODEX_MD="$HOME/.codex/AGENTS.md"
+SKILL_DIRS=("$HOME/.claude/skills" "$HOME/.agents/skills")
+AGENT_DIR="$HOME/.claude/agents"
+
+dry=0 bundle=0 check=0 problems=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry=1 ;;
+    --check) check=1; dry=1 ;;
+    --bundle) bundle=1 ;;
+    -h|--help) awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+
+say() { echo "$*"; }
+problem() { say "$*"; problems=$((problems + 1)); }
+do_() { if (( dry )); then (( check )) || say "  would: $*"; else "$@"; fi; }
+real() { python3 -c 'import os, sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$1"; }
+
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null ||
+  problem "PYTHON   the board's scripts need python3 3.11 or later on PATH"
+
+# ours <path>: is it a symlink this script made (into this clone, by either name)?
+ours() {
+  [[ -L "$1" ]] || return 1
+  local to; to="$(readlink "$1")"
+  [[ "$to" == "$SUBSTRATE" || "$to" == "$SUBSTRATE"/* || "$to" == "$LINK" || "$to" == "$LINK"/* ]]
+}
+
+# link <target> <path>: make path a symlink to target. A link of ours that
+# points somewhere else (a skill that moved) is repointed; anything else in
+# the way is left alone and reported.
+link() {
+  local target="$1" path="$2"
+  if [[ -L "$path" && "$(readlink "$path")" == "$target" ]]; then
+    (( check )) || say "ok       $path"
+  elif ours "$path"; then
+    if (( check )); then problem "RELINK   $path points at $(readlink "$path"); run ./install"
+    else say "relink   $path -> $target"; fi
+    do_ ln -sfn "$target" "$path"
+  elif [[ -e "$path" || -L "$path" ]]; then
+    problem "CONFLICT $path exists and isn't a link to $target; left alone"
+  else
+    if (( check )); then problem "MISSING  $path isn't linked; run ./install"
+    else say "link     $path -> $target"; fi
+    do_ mkdir -p "$(dirname "$path")"
+    do_ ln -s "$target" "$path"
+  fi
+}
+
+# 1. Your folder.
+if [[ -d "$USER_DIR" ]]; then
+  (( check )) || say "ok       $USER_DIR"
+elif (( check )); then
+  problem "MISSING  $USER_DIR: run ./install to create it from examples/user/"
+else
+  say "create   $USER_DIR from examples/user/"
+  do_ cp -R "$SUBSTRATE/examples/user" "$USER_DIR"
+  say "         Fill in user/USER.md and user/board.toml, then: board/config.py --check"
+fi
+
+# 2. The stable path. A link from an earlier clone is left for you to move.
+if [[ -L "$LINK" && "$(real "$LINK")" == "$SUBSTRATE" ]]; then
+  (( check )) || say "ok       $LINK"
+elif [[ -e "$LINK" || -L "$LINK" ]]; then
+  problem "CONFLICT $LINK exists and isn't a link to $SUBSTRATE; left alone (remove it to use this clone)"
+else
+  if (( check )); then problem "MISSING  $LINK isn't linked; run ./install"
+  else say "link     $LINK -> $SUBSTRATE"; fi
+  do_ ln -s "$SUBSTRATE" "$LINK"
+fi
+
+# 3. Claude Code: one import line per file, unless a line already imports it
+# (by any path that resolves to the same file).
+imports() {
+  [[ -f "$CLAUDE_MD" ]] || return 1
+  local want line; want="$(real "$1")"
+  while IFS= read -r line; do
+    [[ "$line" == @* ]] && [[ "$(real "${line#@}")" == "$want" ]] && return 0
+  done < "$CLAUDE_MD"
+  return 1
+}
+for file in AGENTS.md user/USER.md; do
+  if imports "$SUBSTRATE/$file"; then
+    (( check )) || say "ok       $CLAUDE_MD imports $file"
+  elif (( check )); then
+    problem "MISSING  $CLAUDE_MD doesn't import $file; run ./install"
+  else
+    say "append   @$LINK/$file to $CLAUDE_MD"
+    if (( ! dry )); then
+      mkdir -p "$(dirname "$CLAUDE_MD")"
+      { [[ -s "$CLAUDE_MD" ]] && echo
+        grep -qsF "(Substrate)" "$CLAUDE_MD" || echo "# Cross-project knowledge (Substrate)"
+        echo "@$LINK/$file"; } >> "$CLAUDE_MD"
+    fi
+  fi
+done
+
+# 4. Codex reads one global file. If you already have your own, keep it and
+# point it here.
+if [[ -e "$CODEX_MD" && ! -L "$CODEX_MD" ]] && grep -qsF ".substrate/AGENTS.md" "$CODEX_MD"; then
+  (( check )) || say "ok       $CODEX_MD is yours and points at Substrate"
+elif [[ -e "$CODEX_MD" && ! -L "$CODEX_MD" ]]; then
+  problem "CONFLICT $CODEX_MD is your own file; left alone. Add a line to it: Read ~/.substrate/AGENTS.md first."
+else
+  link "$LINK/AGENTS.md" "$CODEX_MD"
+fi
+
+# 5. Skills, from three places. The first to claim a name keeps it.
+sources=()
+for dir in "$SUBSTRATE"/skills/*/ "$USER_DIR"/skills/*/; do
+  [[ -f "$dir/SKILL.md" ]] || continue
+  dir="${dir%/}"
+  sources+=("$LINK${dir#"$SUBSTRATE"}")
+done
+if [[ -f "$USER_DIR/skills.txt" ]]; then
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"; line="${line%"${line##*[![:space:]]}"}"
+    [[ -z "$line" ]] && continue
+    case "$line" in
+      "~/"*) src="$HOME/${line#\~/}" ;;
+      /*) src="$line" ;;
+      *) problem "SKIP     user/skills.txt: $line (start it with ~/ or /)"; continue ;;
+    esac
+    src="${src%/}"
+    if [[ -f "$src/SKILL.md" ]]; then sources+=("$src")
+    else problem "MISSING  $src/SKILL.md (listed in user/skills.txt)"; fi
+  done < "$USER_DIR/skills.txt"
+fi
+names=" "
+for src in ${sources[@]+"${sources[@]}"}; do
+  name="$(basename "$src")"
+  if [[ "$names" == *" $name "* ]]; then
+    problem "SKIP     $src: another skill is already named $name"
+    continue
+  fi
+  names="$names$name "
+  for dir in "${SKILL_DIRS[@]}"; do link "$src" "$dir/$name"; done
+done
+# Links of ours whose skill is gone.
+for dir in "${SKILL_DIRS[@]}"; do
+  for path in "$dir"/*; do
+    if ours "$path" && [[ "$names" != *" $(basename "$path") "* ]]; then
+      problem "STALE    $path points at a skill that's gone; delete the link"
+    fi
+  done
+done
+
+# 6. Agent definitions.
+for def in "$SUBSTRATE"/board/agents/*.md; do
+  [[ -e "$def" ]] || continue
+  link "$LINK/board/agents/$(basename "$def")" "$AGENT_DIR/$(basename "$def")"
+done
+
+# --check: your settings, and your folder against the template.
+if (( check )) && [[ -d "$USER_DIR" ]]; then
+  SUBSTRATE_USER="$USER_DIR" python3 "$SUBSTRATE/board/config.py" --check || problems=$((problems + 1))
+  python3 - "$USER_DIR" "$SUBSTRATE/examples/user" <<'PY' || problems=$((problems + 1))
+import os, re, sys
+user, template = sys.argv[1:3]
+bad = False
+for name in ("USER.md", "board.toml", "skills.txt"):
+    if not os.path.exists(os.path.join(user, name)):
+        print("MISSING  user/%s (the template has one: examples/user/%s)" % (name, name))
+        bad = True
+index = ""
+if os.path.exists(os.path.join(user, "USER.md")):
+    with open(os.path.join(user, "USER.md"), encoding="utf-8") as f:
+        index = f.read()
+    with open(os.path.join(template, "USER.md"), encoding="utf-8") as f:
+        if f.read() == index:
+            print("TEMPLATE user/USER.md is still the template: say who you are and how "
+                  "agents should work with you")
+            bad = True
+for slot in ("systems", "notes"):
+    folder = os.path.join(user, slot)
+    files = sorted(f for f in os.listdir(folder) if f.endswith(".md")) if os.path.isdir(folder) else []
+    for f in files:
+        if "%s/%s" % (slot, f) not in index:
+            print("INDEX    user/%s/%s has no line in USER.md: no agent will find it" % (slot, f))
+            bad = True
+    for f in sorted(set(re.findall(r"\(%s/([^)#]+)" % slot, index))):
+        if f not in files:
+            print("INDEX    USER.md links %s/%s, which doesn't exist" % (slot, f))
+            bad = True
+sys.exit(1 if bad else 0)
+PY
+fi
+
+# Optional single-file bundle.
+if (( bundle )); then
+  out="$SUBSTRATE/dist/substrate-bundle.md"
+  bundle_files() {
+    [[ -f "$USER_DIR/USER.md" ]] && echo "$USER_DIR/USER.md"
+    for d in "$USER_DIR/systems" "$USER_DIR/notes" "$SUBSTRATE/board"; do
+      [[ -d "$d" ]] && find "$d" -maxdepth 1 -name '*.md' -print | sort
+    done
+    return 0
+  }
+  say "bundle   $out (contains your private notes)"
+  if (( dry )); then
+    say "  would include: AGENTS.md"
+    bundle_files | while read -r f; do say "  would include: ${f#"$SUBSTRATE"/}"; done
+  else
+    mkdir -p "$SUBSTRATE/dist"
+    {
+      echo "<!-- Generated by substrate/install --bundle on $(date +%F). Edit the source files, not this. -->"
+      cat "$SUBSTRATE/AGENTS.md"
+      bundle_files |
+        while read -r f; do printf '\n---\n<!-- %s -->\n' "${f#"$SUBSTRATE"/}"; cat "$f"; done
+    } > "$out"
+  fi
+fi
+
+if (( problems )); then
+  if (( check )); then say "$problems thing(s) need attention."
+  else say "$problems thing(s) need attention; nothing was overwritten."; fi
+  exit 1
+fi
+(( check )) && say "Substrate is installed and your folder is in order."
+exit 0

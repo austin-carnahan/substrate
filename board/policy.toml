@@ -1,0 +1,132 @@
+# Agent policy: who runs each role, at which model and effort, and how much it
+# writes. The one place these settings live. Read it through board/run-spec;
+# agent definitions, roles.md and the dispatch skill link here instead of
+# copying it.
+#
+# Nothing here is private. To change a value for yourself, don't edit this
+# file: put the same table under [policy] in user/board.toml (for example
+# [policy.preflight] min_free_gb = 10) and board/config.py lays it on top.
+#
+# Three separate things: the role is what the work is (roles.md); the tier is
+# how strong, on a provider-neutral ladder (1 weakest); the executor is who
+# runs it. Each role names exactly one executor. Naming an outside agent there
+# is the decision to trust it; there is no trust flag.
+#
+# Bump `version` on every change; run-spec echoes it as policy_version.
+# Check: python3 -I board/test_run_spec.py (its expected tables change too).
+
+version = 3
+
+# Values the board's fields can take, in order. A blank field gets the default.
+difficulties = ["Routine", "Standard", "Hard", "Moonshot"]
+scopes = ["XS", "S", "M", "L"]
+
+[defaults]
+difficulty = "Standard"
+scope = "M"
+
+# Scopes that mean "split it before it's worked" (run-spec: decompose).
+[scope]
+decompose = ["L"]
+
+# Executors: who runs a role. `kind` says how it is started; only "subagent"
+# (a Claude Code sub-agent inside /dispatch) is implemented, and run-spec
+# rejects any other. `tiers` maps each ladder tier to what that executor runs
+# (operational routing, not measured capability).
+[executors.claude]
+kind = "subagent"
+
+[executors.claude.tiers]
+1 = { model = "sonnet", effort = "medium" }
+2 = { model = "sonnet", effort = "high" }
+3 = { model = "opus", effort = "high" }
+4 = { model = "opus", effort = "xhigh" }
+5 = { model = "fable", effort = "high" }
+6 = { model = "fable", effort = "xhigh" }
+
+# Per role: its one executor, and the starting tier by Difficulty. Fable (5, 6)
+# needs Moonshot, or an explicit exception: run-spec --tier N --reason "...",
+# on the owner's say-so.
+[roles.planner]
+executor = "claude"
+tier = { Routine = 1, Standard = 2, Hard = 3, Moonshot = 5 }
+
+[roles.reviewer]
+executor = "claude"
+tier = { Routine = 1, Standard = 2, Hard = 3, Moonshot = 5 }
+
+[roles.coder]
+executor = "claude"
+tier = { Routine = 1, Standard = 2, Hard = 3, Moonshot = 4 }
+
+[roles.checker]
+executor = "claude"
+tier = { Routine = 1, Standard = 1, Hard = 1, Moonshot = 1 }
+
+# The dispatcher's own session, whatever the issue.
+[dispatcher]
+executor = "claude"
+tier = 1
+
+# Communication depth, by Difficulty x Scope.
+[depth]
+Routine  = { XS = "Brief",    S = "Brief",    M = "Normal",   L = "Normal" }
+Standard = { XS = "Brief",    S = "Normal",   M = "Normal",   L = "Detailed" }
+Hard     = { XS = "Normal",   S = "Normal",   M = "Detailed", L = "Detailed" }
+Moonshot = { XS = "Detailed", S = "Research", M = "Research", L = "Research" }
+
+# Word ceilings per depth and artifact: aim under them. Never a quota or a
+# template, and never a reason to drop a critical finding (board/protocol.md).
+# research = the research-notes comment; pr = the PR description;
+# dispatcher = a dispatcher comment; checker = a checker answer.
+[max_words.Brief]
+plan = 400
+review = 200
+research = 200
+pr = 200
+dispatcher = 80
+checker = 100
+
+[max_words.Normal]
+plan = 800
+review = 400
+research = 400
+pr = 400
+dispatcher = 120
+checker = 150
+
+[max_words.Detailed]
+plan = 1500
+review = 700
+research = 800
+pr = 600
+dispatcher = 150
+checker = 150
+
+[max_words.Research]
+plan = 2500
+review = 1000
+research = 2500
+pr = 800
+dispatcher = 200
+checker = 200
+
+# Enforced now. At a model usage limit (the weekly Fable limit included) or
+# any prompt to use usage credits: start nothing new, decline credits, report
+# the reset time. Never switch models or incur paid usage silently.
+[usage_limit]
+action = "pause"
+accept_usage_credits = false
+
+# Dispatcher preflight (board/leftovers --disk): below this much free disk, take
+# no new Implement items (their worktrees install dependencies). Plan items
+# and fixing an open PR still run.
+[preflight]
+min_free_gb = 25
+
+# Round two (not enforced yet): limits for automated escalation.
+[escalation]
+enforced = false
+max_steps_per_stage = 1
+max_retries_per_tier = 1
+fable_needs_owner = true

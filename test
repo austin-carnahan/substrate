@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Run every offline test. No network, no gh; they read examples/user/ and
+# temporary folders, never your own user/ folder or your home.
+#   ./test
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+failed=0
+for t in board/test_*.py test_install.py; do
+  echo "== $t"
+  python3 -I "$t" 2>&1 | tail -3 || true
+  [[ ${PIPESTATUS[0]} -eq 0 ]] || failed=1
+done
+bash -n install check-private board/as-bot board/app-token || failed=1
+(( failed )) && { echo "FAILED"; exit 1; }
+echo "All tests passed."

@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Report disk space and agent leftovers. Report-only: deletes nothing.
+
+    board/leftovers --disk       free space vs the policy's minimum; exit 1 if
+                                 below, 2 if it couldn't be checked
+    board/leftovers              leftovers, one line each, with sizes
+
+Leftovers, across the git clones under your code folder (paths.code in
+user/board.toml, default ~/Code) and one level down:
+  prunable   worktree entries whose folder is gone
+  worktree   entries in the agents' worktree folder (paths.worktrees) that are dirty, or
+             whose branch is merged into the default branch, or whose PR is
+             merged or closed; worktrees with an open PR aren't listed
+  branch     agents' local branches (agent/*) merged into the default branch,
+             no worktree; people's own branches are never listed
+Other worktree folders (your own long-lived ones) are never scanned. git can't see squash merges, so bare branches merged that way are
+missed; the PR check catches them for worktrees. Minimum free GB: the
+policy's [preflight].
+
+Stdlib only; Python 3.11+ (tomllib). The owner decides what to delete.
+"""
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import config  # noqa: E402  (the settings loader, beside this script)
+
+CODE = WORKTREES = None  # set from the settings in main()
+LONG_LIVED = {"main", "master", "develop", "dev"}
+
+
+def run(*cmd, cwd=None):
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def disk(cfg):
+    need = config.policy(cfg=cfg).get("preflight", {}).get("min_free_gb")
+    if not isinstance(need, (int, float)) or isinstance(need, bool):
+        raise config.ConfigError("the policy's preflight.min_free_gb must be a number, not %r"
+                                 % (need,))
+    free = shutil.disk_usage(os.path.expanduser("~")).free / 1e9
+    ok = free >= need
+    print("disk: %.0f GB free, minimum %s GB: %s" % (
+        free, need, "ok" if ok else "LOW, take no new Implement items"))
+    return 0 if ok else 1
+
+
+def size(path):
+    kb = run("du", "-sk", path).split("\t")[0]
+    if not kb.isdigit():
+        return ""
+    gb = int(kb) / 1e6
+    return " (%.1f GB)" % gb if gb >= 0.1 else " (%d MB)" % (int(kb) // 1024)
+
+
+def clones():
+    """Git clones (a .git directory) under the code folder and one level down."""
+    seen, found = set(), []
+    for top in sorted(os.listdir(CODE)):
+        if top.startswith("."):
+            continue
+        base = os.path.join(CODE, top)
+        if not os.path.isdir(base):
+            continue
+        for d in [base] + [os.path.join(base, s) for s in sorted(os.listdir(base))]:
+            git = os.path.join(d, ".git")
+            if os.path.isdir(git) and os.path.realpath(git) not in seen:
+                seen.add(os.path.realpath(git))
+                found.append(d)
+    return found
+
+
+def default_ref(clone):
+    head = run("git", "symbolic-ref", "refs/remotes/origin/HEAD", cwd=clone)
+    for c in ([head.replace("refs/remotes/", "")] if head else []) + [
+            "origin/main", "origin/master", "main", "master"]:
+        if run("git", "rev-parse", "--verify", "-q", c, cwd=clone):
+            return c
+    return None
+
+
+def worktrees(clone):
+    out, cur = [], {}
+    for line in run("git", "worktree", "list", "--porcelain", cwd=clone).splitlines() + [""]:
+        if not line:
+            if cur:
+                out.append(cur)
+            cur = {}
+        else:
+            k, _, v = line.partition(" ")
+            cur[k] = v or True
+    return out
+
+
+def pr_done(clone, branch):
+    states = run("gh", "pr", "list", "--head", branch, "--state", "all",
+                 "--json", "state", "--jq", ".[].state", cwd=clone).split()
+    return bool(states) and "OPEN" not in states
+
+
+def main():
+    global CODE, WORKTREES
+    args = sys.argv[1:]
+    if args in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
+    if args not in ([], ["--disk"]):
+        print("usage: board/leftovers [--disk]", file=sys.stderr)
+        return 2
+    try:
+        cfg = config.load()
+        if args:
+            return disk(cfg)
+    except config.ConfigError as e:
+        print("leftovers: %s" % e, file=sys.stderr)
+        return 2
+    CODE, WORKTREES = cfg["paths"]["code"], cfg["paths"]["worktrees"]
+    if not os.path.isdir(CODE):
+        print("leftovers: no code folder at %s (paths.code in user/board.toml)" % CODE,
+              file=sys.stderr)
+        return 2
+    lines = []
+    for clone in clones():
+        name = os.path.basename(clone)
+        ref = default_ref(clone)
+        wts = worktrees(clone)
+        used = {str(w.get("branch", "")).replace("refs/heads/", "") for w in wts}
+        for w in wts[1:]:
+            path, br = w["worktree"], str(w.get("branch", "")).replace("refs/heads/", "")
+            if "prunable" in w:
+                lines.append("prunable  %s: %s (folder gone, branch %s)" % (name, path, br or "detached"))
+            elif path.startswith(WORKTREES + os.sep):
+                why = []
+                if run("git", "status", "--porcelain", cwd=path):
+                    why.append("uncommitted work")
+                fresh = run("git", "rev-parse", br, cwd=clone) == run("git", "rev-parse", ref, cwd=clone)
+                if br and ref and not fresh and run("git", "branch", "--merged", ref, "--list", br, cwd=clone):
+                    why.append("branch merged")
+                elif br and pr_done(clone, br):
+                    why.append("PR merged/closed")
+                if why:
+                    lines.append("worktree  %s: %s%s, %s" % (name, path, size(path), ", ".join(why)))
+        if ref:
+            tip = run("git", "rev-parse", ref, cwd=clone)
+            for br in run("git", "for-each-ref", "--merged", ref,
+                          "--format=%(refname:short)", "refs/heads/agent/", cwd=clone).splitlines():
+                if br in LONG_LIVED or br in used or run("git", "rev-parse", br, cwd=clone) == tip:
+                    continue
+                lines.append("branch    %s: %s (merged into %s)" % (name, br, ref))
+    print("\n".join(lines) if lines else "no leftovers")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,6 @@
+# Skills that live somewhere else (another repo, another tool's folder).
+# ./install links each into every agent tool on this machine, next to the
+# skills in ../skills/ and in skills/ here. One folder per line; it must hold
+# a SKILL.md. Start with ~/ or /.
+#
+# ~/Code/some-repo/skills/some-skill

@@ -1,0 +1,62 @@
+# Your board settings. ./install copies this file to user/board.toml, which
+# git ignores; edit that copy. Every line is optional: a missing or blank
+# setting takes its default (board/config.py --check shows which).
+#
+# Check it:  board/config.py --check
+# See it resolved:  board/config.py
+
+version = 1
+
+[owner]
+# Your GitHub login: agents mention it when work is waiting for you, and
+# treat comments from it as your feedback. Blank: whoever `gh` is logged in as.
+login = ""
+# Where agents say they ran, in the line that signs their comments.
+# Blank: this machine's hostname.
+machine = ""
+
+[board]
+# The GitHub Project that is your board. board/setup creates one and fills
+# in `number`; for an existing project, take it from its URL
+# (github.com/users/<owner>/projects/<number>).
+owner = ""              # blank: owner.login
+owner_type = "user"     # or "organization"
+number = 0
+
+# Team boards whose Status is kept matched with yours, for issues on both.
+# [[team_boards]]
+# owner = "some-org"
+# owner_type = "organization"
+# number = 1
+
+[paths]
+code = "~/Code"         # where your clones live; /dispatch finds a repo's clone here
+worktrees = ""          # where agents' worktrees go; blank: <code>/.worktrees
+
+# The repos whose issues feed the board, and how agents hand work over:
+#   local  the agent stops at a local branch; you push and open the PR
+#   push   the agent pushes a branch and opens the PR as your bot (needs [bot])
+# Start with local.
+[repos]
+# "you/your-repo" = "local"
+
+# Optional: a GitHub App that agents commit, push and comment as, so their
+# work isn't under your name and you can review their PRs. See
+# board/README.md, "The bot App". Without it, use local mode.
+# [bot]
+# slug = "your-bots"                  # the App's URL name; its login is your-bots[bot]
+# app_id = 123456
+# user_id = 123456789                 # the bot account's id: gh api 'users/your-bots[bot]' --jq .id
+# keychain_service = "github-app-your-bots"   # macOS Keychain item holding the private key (base64 PEM)
+# keychain_account = "private-key"
+# key_command = ""                    # or: a command that prints the base64 PEM (other systems)
+
+# Override any value in board/policy.toml here instead of editing that file.
+# [policy.preflight]
+# min_free_gb = 10
+#
+# For example, if your plan doesn't include the models the top tiers name,
+# point those tiers at ones you have (board/run-spec shows the result):
+# [policy.executors.claude.tiers]
+# 5 = { model = "opus", effort = "xhigh" }
+# 6 = { model = "opus", effort = "max" }

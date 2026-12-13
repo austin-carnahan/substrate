@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""Sync your board with your repos and the team boards.
+
+1. Keeps the dashboard's Sprint field scheduled ahead: at least 4 one-week
+   sprints after the current one ("Sprint <n+1>", starting when the last one
+   ends). The update re-sends every existing sprint with its id, so items keep
+   their Sprint values; it runs only when a sprint needs adding.
+2. Adds open issues from your repos (user/board.toml, [repos]) that are
+   assigned to you or unassigned (skipping issues opened by bots, e.g.
+   Renovate).
+3. Keeps Status matched, both ways, with your team boards ([[team_boards]])
+   for issues on both; the newer change wins.
+4. Marks closed issues Done on the dashboard.
+5. Rolls over unfinished work: every open issue whose Sprint has ended moves
+   to the current sprint, and its Carried number goes up by 1. Closed issues
+   keep their sprint; items with no sprint are left alone. Without a Carried
+   number field it says so and only moves the sprint.
+6. Lists items that no longer match (reassigned, or repo dropped); it never
+   removes anything.
+
+It is bookkeeping only: it never reads or writes the Agent field (the
+dispatcher and the owner set it) and never sets Status Blocked (set by hand;
+it maps to the team boards' In Progress).
+
+Uses the logged-in gh CLI (needs the `project` scope). Run with --dry-run to
+see what would change. Which board, team boards and repos: board/config.py.
+Offline tests: python3 -I board/test_sync.py
+"""
+import json
+import os
+import re
+from datetime import date, timedelta
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import config  # noqa: E402  (the settings loader, beside this script)
+
+BOARD = None  # (owner_type, owner, number), set from the settings in main()
+
+# Dashboard status -> team status, and team status -> dashboard status.
+TO_TEAM = {"Backlog": "Todo", "Ready": "Todo", "In progress": "In Progress",
+           "Blocked": "In Progress", "In review": "In Progress", "Done": "Done"}
+FROM_TEAM = {"Todo": "Backlog", "In Progress": "In progress", "Done": "Done"}
+
+SPRINT_DAYS = 7     # new sprints: one week, so each starts on the weekly usage reset
+SPRINTS_AHEAD = 4   # keep at least this many sprints after the current one
+SPRINT_NUMBER = re.compile(r"^Sprint (\d+)$")
+
+DRY = False  # set from the arguments in main()
+
+STATUS = '''status: fieldValueByName(name: "Status") {
+  ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt } }'''
+SPRINT = '''sprint: fieldValueByName(name: "Sprint") {
+  ... on ProjectV2ItemFieldIterationValue { iterationId title } }
+carried: fieldValueByName(name: "Carried") {
+  ... on ProjectV2ItemFieldNumberValue { number } }'''
+ITERATIONS = '''iterations { id title startDate duration }
+  completedIterations { id title startDate duration }'''
+ISSUE = '''id number title url state
+  author { __typename }
+  repository { nameWithOwner }
+  assignees(first: 10) { nodes { login } }
+  projectItems(first: 20) { nodes { id project { id } %s } }''' % STATUS
+
+
+def gql(query, **variables):
+    # The request goes as JSON on stdin, so variables can be lists and objects
+    # (the sprint update sends a list of iterations).
+    body = json.dumps({"query": query, "variables": variables})
+    try:
+        out = subprocess.run(["gh", "api", "graphql", "--input", "-"], input=body,
+                             capture_output=True, text=True)
+    except FileNotFoundError:
+        sys.exit("sync: needs the GitHub CLI (gh): https://cli.github.com, then "
+                 "gh auth login -s project")
+    if out.returncode != 0:
+        sys.exit("gh api graphql failed: " + out.stderr.strip())
+    return json.loads(out.stdout)["data"]
+
+
+def load_project(kind, login, number, dashboard=False):
+    # The dashboard's own fields (Sprint, Carried) come from its field list:
+    # field(name:) fails when a project lacks the field.
+    extra = '''fields(first: 50) { nodes { ... on ProjectV2FieldCommon { id name dataType }
+        ... on ProjectV2SingleSelectField { options { id name } }
+        ... on ProjectV2IterationField { configuration { duration %s } } } }''' % ITERATIONS
+    data = gql('''query($login: String!, $number: Int!) {
+      %s(login: $login) { projectV2(number: $number) {
+        id title
+        field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } }
+        %s
+      } } }''' % (kind, extra if dashboard else ""), login=login, number=number)
+    p = data[kind]["projectV2"]
+    project = {"id": p["id"], "title": p["title"], "field": p["field"]["id"],
+               "options": {o["name"]: o["id"] for o in p["field"]["options"]}}
+    for f in p.get("fields", {}).get("nodes", []):
+        if f.get("name") == "Sprint" and f["dataType"] == "ITERATION":
+            project["sprint"] = {"id": f["id"], "config": f["configuration"]}
+        elif f.get("name") == "Carried" and f["dataType"] == "NUMBER":
+            project["carried_field"] = f["id"]
+    return project
+
+
+def all_iterations(config):
+    """Every sprint of an iteration field, completed ones included, oldest first."""
+    return sorted(config["completedIterations"] + config["iterations"],
+                  key=lambda it: it["startDate"])
+
+
+def end_of(it):
+    """The day after the sprint's last day."""
+    return date.fromisoformat(it["startDate"]) + timedelta(days=it["duration"])
+
+
+def current_iteration(config, today):
+    for it in all_iterations(config):
+        if date.fromisoformat(it["startDate"]) <= today < end_of(it):
+            return it
+    return None
+
+
+def ended_ids(config, today):
+    return {it["id"] for it in all_iterations(config) if end_of(it) <= today}
+
+
+def sprints_to_add(config, today, ahead=SPRINTS_AHEAD):
+    """New sprints so that one covers today and `ahead` more follow it."""
+    its = all_iterations(config)
+    numbers = [int(m.group(1)) for m in (SPRINT_NUMBER.match(it["title"]) for it in its) if m]
+    n = max(numbers) if numbers else len(its) - 1
+    start = end_of(its[-1]) if its else today
+    if start <= today:
+        # The calendar ran out: skip the empty weeks, keeping the weekly grid
+        # and the numbering (Sprint n is n weeks after Sprint 0).
+        skip = (today - start).days // SPRINT_DAYS
+        start += timedelta(days=skip * SPRINT_DAYS)
+        n += skip
+    upcoming = sum(1 for it in its if date.fromisoformat(it["startDate"]) > today)
+    new = []
+    while start <= today or upcoming < ahead:
+        n += 1
+        new.append({"title": "Sprint %d" % n, "startDate": start.isoformat(), "duration": SPRINT_DAYS})
+        if start > today:
+            upcoming += 1
+        start += timedelta(days=SPRINT_DAYS)
+    return new
+
+
+def iteration_config(config, new):
+    """The whole configuration to send back: every existing sprint, completed ones
+    too, with its id (or its items would lose their Sprint value), then the new ones."""
+    its = [{k: it[k] for k in ("id", "title", "startDate", "duration")}
+           for it in all_iterations(config)] + new
+    return {"startDate": its[0]["startDate"], "duration": config["duration"], "iterations": its}
+
+
+def schedule_sprints(project, today):
+    """Step 1. Returns the Sprint configuration, with any added sprints (no id in a dry run)."""
+    sprint = project["sprint"]
+    config = sprint["config"]
+    new = sprints_to_add(config, today)
+    for it in new:
+        print("  %s: add %s (%s, %d days)" % (project["title"], it["title"], it["startDate"], it["duration"]))
+    if not new:
+        return config
+    if DRY:
+        return dict(config, iterations=config["iterations"] + [dict(it, id=None) for it in new])
+    data = gql('''mutation($f: ID!, $c: ProjectV2IterationFieldConfigurationInput!) {
+      updateProjectV2Field(input: {fieldId: $f, iterationConfiguration: $c}) {
+        projectV2Field { ... on ProjectV2IterationField { configuration { duration %s } } } } }'''
+        % ITERATIONS, f=sprint["id"], c=iteration_config(config, new))
+    updated = data["updateProjectV2Field"]["projectV2Field"]["configuration"]
+    lost = ({it["id"] for it in all_iterations(config)}
+            - {it["id"] for it in all_iterations(updated)})
+    if lost:
+        sys.exit("Sprint update dropped existing sprints %s: their items may have lost "
+                 "their Sprint value. Check the board." % ", ".join(sorted(lost)))
+    sprint["config"] = updated
+    return updated
+
+
+def rollovers(issues, config, today):
+    """(issue, new Carried count) for each open issue whose Sprint has ended."""
+    ended = ended_ids(config, today)
+    moves = []
+    for issue in issues:
+        sprint, carried = issue["_mine"].get("sprint"), issue["_mine"].get("carried")
+        if issue["state"] == "OPEN" and sprint and sprint["iterationId"] in ended:
+            moves.append((issue, int(carried["number"] if carried else 0) + 1))
+    return moves
+
+
+def roll_over(project, issues, today):
+    """Step 5: unfinished work moves to the current sprint."""
+    config = project["sprint"]["config"]
+    moves = rollovers(issues, config, today)
+    current = current_iteration(config, today)
+    if not moves:
+        return
+    if not current:
+        print("  No current sprint: %d unfinished items left in ended sprints." % len(moves))
+        return
+    counting = "carried_field" in project
+    if not counting:
+        print("  No Carried number field: moving sprints without counting. "
+              "board/setup adds it.")
+    for issue, count in moves:
+        ref = "%s#%s" % (issue["repository"]["nameWithOwner"], issue["number"])
+        print("  %s: %s %s -> %s%s" % (project["title"], ref, issue["_mine"]["sprint"]["title"],
+                                      current["title"], " (Carried %d)" % count if counting else ""))
+        set_value(project, issue["_mine"]["id"], project["sprint"]["id"], {"iterationId": current["id"]})
+        if counting:
+            set_value(project, issue["_mine"]["id"], project["carried_field"], {"number": count})
+
+
+def paged(query, path, **variables):
+    cursor = None
+    while True:
+        data = gql(query, cursor=cursor, **variables)
+        for key in path:
+            data = data[key]
+        yield from data["nodes"]
+        if not data["pageInfo"]["hasNextPage"]:
+            return
+        cursor = data["pageInfo"]["endCursor"]
+
+
+def board_items(board_id):
+    query = '''query($id: ID!, $cursor: String) { node(id: $id) { ... on ProjectV2 {
+      items(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor }
+        nodes { id %s %s content { ... on Issue { %s } } } } } } }''' % (STATUS, SPRINT, ISSUE)
+    for item in paged(query, ["node", "items"], id=board_id):
+        if item["content"] and "number" in item["content"]:
+            # Issues in org repos don't list a personal board in projectItems,
+            # so the dashboard's own item comes from the dashboard.
+            item["content"]["_mine"] = {"id": item["id"], "status": item["status"],
+                                        "sprint": item["sprint"], "carried": item["carried"]}
+            yield item["content"]
+
+
+def open_issues(repo):
+    owner, name = repo.split("/")
+    query = '''query($owner: String!, $name: String!, $cursor: String) {
+      repository(owner: $owner, name: $name) {
+        issues(states: OPEN, first: 100, after: $cursor) {
+          pageInfo { hasNextPage endCursor } nodes { %s } } } }''' % ISSUE
+    return paged(query, ["repository", "issues"], owner=owner, name=name)
+
+
+def set_value(project, item_id, field, value):
+    if DRY:
+        return
+    gql('''mutation($p: ID!, $i: ID!, $f: ID!, $v: ProjectV2FieldValue!) {
+      updateProjectV2ItemFieldValue(input: {projectId: $p, itemId: $i, fieldId: $f,
+        value: $v}) { projectV2Item { id } } }''',
+        p=project["id"], i=item_id, f=field, v=value)
+
+
+def set_option(project, item_id, field, option):
+    set_value(project, item_id, field, {"singleSelectOptionId": option})
+
+
+def set_status(project, item_id, name, why):
+    print("  %s: %s -> %s" % (project["title"], why, name))
+    set_option(project, item_id, project["field"], project["options"][name])
+
+
+def add_to_board(board, issue):
+    print("  add %s#%s %s" % (issue["repository"]["nameWithOwner"], issue["number"], issue["title"]))
+    if DRY:
+        return "dry-run"
+    data = gql('''mutation($p: ID!, $c: ID!) { addProjectV2ItemById(input: {projectId: $p, contentId: $c}) {
+      item { id } } }''', p=board["id"], c=issue["id"])
+    return data["addProjectV2ItemById"]["item"]["id"]
+
+
+def item_on(issue, project):
+    for node in issue["projectItems"]["nodes"]:
+        if node["project"]["id"] == project["id"]:
+            return node
+    return None
+
+
+def match_status(board, teams, issue, ref):
+    """Step 3, and Backlog for a new item: Status follows only the team boards."""
+    mine = issue["_mine"]
+    ours = mine["status"]
+    for team in teams:
+        theirs_item = item_on(issue, team)
+        if not theirs_item:
+            continue
+        theirs = theirs_item["status"]
+        if ours and theirs and TO_TEAM.get(ours["name"]) == theirs["name"]:
+            continue
+        if theirs and (not ours or theirs["updatedAt"] > ours["updatedAt"]):
+            set_status(board, mine["id"], FROM_TEAM.get(theirs["name"], "Backlog"), ref + " (from team board)")
+        elif ours:
+            set_status(team, theirs_item["id"], TO_TEAM[ours["name"]], ref + " (from dashboard)")
+    if not ours and not any(item_on(issue, t) and item_on(issue, t)["status"] for t in teams):
+        set_status(board, mine["id"], "Backlog", ref + " new")
+
+
+def main():
+    global BOARD, DRY
+    args = sys.argv[1:]
+    if args in (["-h"], ["--help"]):
+        print(__doc__)
+        return
+    if args not in ([], ["--dry-run"]):
+        # Anything else must not fall through to a live run.
+        sys.exit("usage: board/sync [--dry-run]")
+    DRY = bool(args)
+    try:
+        cfg = config.load()
+        BOARD = config.board(cfg)
+    except config.ConfigError as e:
+        sys.exit("sync: %s" % e)
+    me = gql("{ viewer { login } }")["viewer"]["login"]
+    board = load_project(*BOARD, dashboard=True)
+    teams = [load_project(t["owner_type"], t["owner"], t["number"]) for t in cfg["team_boards"]]
+    repos = list(cfg["repos"])
+    print("%s%s: %d repos" % ("[dry run] " if DRY else "", board["title"], len(repos)))
+    today = date.today()  # local time: a sprint starts on the owner's day, not UTC's
+    if board.get("sprint"):
+        schedule_sprints(board, today)
+    else:
+        print("  No Sprint iteration field: not scheduling sprints.")
+
+    issues = {i["id"]: i for i in board_items(board["id"])}
+    for repo in repos:
+        for issue in open_issues(repo):
+            logins = [a["login"] for a in issue["assignees"]["nodes"]]
+            if issue["author"] and issue["author"]["__typename"] == "Bot":
+                continue  # e.g. Renovate's Dependency Dashboard
+            if (not logins or me in logins) and issue["id"] not in issues:
+                item_id = add_to_board(board, issue)
+                issue["_mine"] = {"id": item_id, "status": None}
+                issues[issue["id"]] = issue
+
+    stale = []
+    for issue in issues.values():
+        ref = "%s#%s" % (issue["repository"]["nameWithOwner"], issue["number"])
+        mine = issue["_mine"]
+        ours = mine["status"]
+        if issue["state"] != "OPEN":
+            if not ours or ours["name"] != "Done":
+                set_status(board, mine["id"], "Done", ref + " closed")
+            continue
+        logins = [a["login"] for a in issue["assignees"]["nodes"]]
+        if issue["repository"]["nameWithOwner"] not in repos or (logins and me not in logins):
+            stale.append("%s (%s)" % (ref, ", ".join(logins) or "repo not active"))
+        match_status(board, teams, issue, ref)
+
+    if board.get("sprint"):
+        roll_over(board, issues.values(), today)
+
+    if stale:
+        print("No longer matching (left on the board; archive them there if done with them):")
+        for line in stale:
+            print("  " + line)
+    print("Done.")
+
+
+if __name__ == "__main__":
+    main()

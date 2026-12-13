@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Run one command as your bot App, for one repo.
+#   board/as-bot owner/repo <command> [args...]
+# Examples:
+#   board/as-bot owner/repo git commit -m "..."         # authored as the bot
+#   board/as-bot owner/repo git push https://github.com/owner/repo.git HEAD:refs/heads/agent/12-fix
+#   board/as-bot owner/repo gh pr create -R owner/repo ...
+#   board/as-bot owner/repo gh issue comment 12 -R owner/repo --body-file -
+# A fresh one-hour token (board/app-token) reaches the command only through its
+# environment: GH_TOKEN for gh, and a git credential helper reading it. It is
+# never printed, written to disk or put on a command line. Push to the https
+# URL (clones may use ssh remotes, which would push with the owner's ssh key).
+# Fails if there's no [bot] in user/board.toml or the App isn't installed on
+# the repo: such a repo belongs in local mode (README.md, Agent modes).
+set -euo pipefail
+
+repo=${1:?usage: as-bot owner/repo <command> [args...]}
+shift
+[[ $# -gt 0 ]] || { echo "usage: as-bot owner/repo <command> [args...]" >&2; exit 2; }
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AS_BOT_TOKEN=$("$here/app-token" "$repo") || exit 1
+export AS_BOT_TOKEN GH_TOKEN="$AS_BOT_TOKEN"
+
+bot=$(python3 "$here/config.py" --get bot.name)
+mail=$(python3 "$here/config.py" --get bot.email)
+export GIT_AUTHOR_NAME="$bot" GIT_AUTHOR_EMAIL="$mail" GIT_COMMITTER_NAME="$bot" GIT_COMMITTER_EMAIL="$mail"
+
+# Replace any configured credential helpers with one that answers from the env.
+export GIT_CONFIG_COUNT=2
+export GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
+export GIT_CONFIG_KEY_1=credential.helper
+export GIT_CONFIG_VALUE_1='!f() { test "$1" = get && echo username=x-access-token && echo "password=$AS_BOT_TOKEN"; }; f'
+
+exec "$@"

@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""Create your board, or check an existing one, so board/sync and /dispatch
+find every field and view they need.
+
+    board/setup                          create or check the board in user/board.toml
+    board/setup --dry-run                print what it would do; change nothing
+    board/setup --title "My board"       title for a new project (default: Dashboard)
+    board/setup --sprint-start 2027-01-03   first sprint's start (default: today)
+
+With [board] number = 0 in user/board.toml it creates a private GitHub
+Project owned by board.owner (a user or an organization), writes the new
+number into board.toml, and adds the fields and views below.
+
+With a number set it checks that project and adds only what's missing. It
+never changes an existing field's options (replacing them would clear the
+values items already have): it reports the difference for you to fix in the
+browser. A second run on a complete board does nothing.
+
+Fields: Status, Priority, Scope, Difficulty, Agent (single select; Scope and
+Difficulty take their options from policy.toml), Sprint (7-day iterations),
+Carried (number), Start date and Target date. Views: Backlog, Sprint board,
+Agent queue, Waiting on me, Roadmap; grouping and the Roadmap's dates can only
+be set in the browser.
+
+Uses the logged-in gh CLI with the `project` scope (gh auth refresh -s project).
+Exit status: 0 when the board is complete, 1 when something is left to fix.
+Offline tests: python3 -I board/test_setup.py
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import date, timedelta
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import config  # noqa: E402
+
+SPRINT_DAYS = 7
+SPRINTS = 5  # the first sprint and 4 after it, as board/sync keeps scheduled
+
+# name -> (color, description). Options not listed here get GRAY and no description.
+STATUS = [
+    ("Backlog", "GRAY", "Not yet sorted or not ready to start"),
+    ("Ready", "BLUE", "Defined well enough to start"),
+    ("In progress", "YELLOW", "Being worked on, by a person or an agent"),
+    ("Blocked", "RED", "Waiting on someone or something else (a teammate, a vendor, "
+                       "access). Set by hand; agents skip it"),
+    ("In review", "PURPLE", "PR or branch waiting for review"),
+    ("Done", "GREEN", "Closed or merged"),
+]
+PRIORITY = [("Urgent", "RED", ""), ("High", "ORANGE", ""), ("Medium", "YELLOW", ""),
+            ("Low", "GRAY", "")]
+AGENT = [
+    ("Plan", "PURPLE", "An agent researches the issue and writes a plan in the issue "
+                       "body; a second agent reviews it. Then Assess."),
+    ("Implement", "BLUE", "An agent writes the code and opens a PR, or fixes its open "
+                          "PR. Then Assess."),
+    ("Assess", "YELLOW", "Stopped until the owner acts on a plan, a question or a PR. "
+                         "Merge, or set Agent to Implement or Plan."),
+]
+KNOWN = {
+    "XS": ("GREEN", "A sliver of a 5-hour session"),
+    "S": ("GREEN", "Up to about a quarter of a session"),
+    "M": ("YELLOW", "Up to one full session"),
+    "L": ("ORANGE", "More than one session: split it"),
+    "Routine": ("GREEN", "Docs, config, mechanical changes"),
+    "Standard": ("BLUE", "Most features and fixes"),
+    "Hard": ("ORANGE", "Tricky design, subtle bugs, cross-repo changes"),
+    "Moonshot": ("PURPLE", "Research-level or direction-setting questions"),
+}
+
+# (name, layout, filter, what only the browser can set)
+VIEWS = [
+    ("Backlog", "TABLE_LAYOUT", "-status:Done", "group by Repository"),
+    ("Sprint board", "BOARD_LAYOUT", "sprint:@current", ""),
+    ("Agent queue", "TABLE_LAYOUT", "agent:Plan,Implement -status:Done,Blocked", ""),
+    ("Waiting on me", "TABLE_LAYOUT", "agent:Assess -status:Done", ""),
+    ("Roadmap", "ROADMAP_LAYOUT", "-status:Done", "dates: Start date and Target date"),
+]
+LAYOUT_NAMES = {"TABLE_LAYOUT": "table", "BOARD_LAYOUT": "board", "ROADMAP_LAYOUT": "roadmap"}
+
+# What a new project's Status holds; a dry run assumes it.
+NEW_STATUS = {"id": None, "name": "Status", "dataType": "SINGLE_SELECT",
+              "options": [{"name": n} for n in ("Todo", "In Progress", "Done")]}
+
+FIELD_QUERY = '''... on ProjectV2FieldCommon { id name dataType }
+  ... on ProjectV2SingleSelectField { options { id name } }'''
+
+
+class SetupError(Exception):
+    pass
+
+
+def gql(query, **variables):
+    """One GraphQL request through gh; a SetupError says what went wrong."""
+    body = json.dumps({"query": query, "variables": variables})
+    try:
+        out = subprocess.run(["gh", "api", "graphql", "--input", "-"], input=body,
+                             capture_output=True, text=True)
+    except FileNotFoundError:
+        raise SetupError("needs the GitHub CLI (gh): https://cli.github.com, then gh auth login")
+    try:
+        reply = json.loads(out.stdout)
+    except ValueError:
+        reply = {}
+    errors = reply.get("errors") or []
+    text = " ".join([out.stderr] + [e.get("message", "") for e in errors])
+    if (any(e.get("type") == "INSUFFICIENT_SCOPES" for e in errors)
+            or ("required scopes" in text and "project" in text)):
+        raise SetupError("the gh token lacks the project scope: run gh auth refresh -s project")
+    if out.returncode != 0 or errors or "data" not in reply:
+        raise SetupError("gh api graphql failed: " + (
+            "; ".join(e.get("message", "") for e in errors) or out.stderr.strip() or "no data"))
+    return reply["data"]
+
+
+def option(name, extra=""):
+    color, description = KNOWN.get(name, ("GRAY", ""))
+    return (name, color, description + extra)
+
+
+def required_fields(policy):
+    """[(name, dataType, options or None)] in the order they're created."""
+    defaults = policy.get("defaults", {})
+
+    def from_policy(key, default):
+        return [option(n, " (the default when unset)" if n == default else "")
+                for n in policy.get(key, [])]
+
+    fields = [
+        ("Status", "SINGLE_SELECT", STATUS),
+        ("Priority", "SINGLE_SELECT", PRIORITY),
+        ("Scope", "SINGLE_SELECT", from_policy("scopes", defaults.get("scope"))),
+        ("Difficulty", "SINGLE_SELECT", from_policy("difficulties", defaults.get("difficulty"))),
+        ("Agent", "SINGLE_SELECT", AGENT),
+        ("Sprint", "ITERATION", None),
+        ("Carried", "NUMBER", None),
+        ("Start date", "DATE", None),
+        ("Target date", "DATE", None),
+    ]
+    for name, kind, options in fields:
+        if kind == "SINGLE_SELECT" and not options:
+            raise SetupError("policy.toml has no options for %s" % name)
+    return fields
+
+
+def options_input(options):
+    return [{"name": n, "color": c, "description": d} for n, c, d in options]
+
+
+def sprint_config(start):
+    return {"startDate": start.isoformat(), "duration": SPRINT_DAYS, "iterations": [
+        {"title": "Sprint %d" % (i + 1),
+         "startDate": (start + timedelta(days=i * SPRINT_DAYS)).isoformat(),
+         "duration": SPRINT_DAYS} for i in range(SPRINTS)]}
+
+
+def load_project(kind, login, number):
+    data = gql('''query($login: String!, $number: Int!) { %s(login: $login) {
+      projectV2(number: $number) { id title url number viewerCanUpdate
+        fields(first: 100) { nodes { %s } }
+        views(first: 50) { nodes { id name layout filter } } } } }''' % (kind, FIELD_QUERY),
+        login=login, number=number)
+    p = (data.get(kind) or {}).get("projectV2")
+    if not p:
+        raise SetupError("no project %d owned by %s %s" % (number, kind, login))
+    p["fields"] = [f for f in p["fields"]["nodes"] if f.get("name")]
+    p["views"] = p["views"]["nodes"]
+    return p
+
+
+def owner_id(kind, login):
+    owner = gql('query($login: String!) { %s(login: $login) { id } }' % kind, login=login)
+    if not owner.get(kind):
+        raise SetupError("no %s named %s on GitHub" % (kind, login))
+    return owner[kind]["id"]
+
+
+def create_project(kind, login, title):
+    data = gql('''mutation($o: ID!, $t: String!) { createProjectV2(input: {ownerId: $o, title: $t}) {
+      projectV2 { id title url number public } } }''', o=owner_id(kind, login), t=title)
+    p = data["createProjectV2"]["projectV2"]
+    if p.get("public"):
+        gql('''mutation($p: ID!) { updateProjectV2(input: {projectId: $p, public: false}) {
+          projectV2 { public } } }''', p=p["id"])
+    # Read it back: a new project comes with a Status field (and a default view).
+    loaded = load_project(kind, login, p["number"])
+    p.update(fields=loaded["fields"], views=loaded["views"])
+    return p
+
+
+def write_number(path, number):
+    """Set number = 0 under [board] to `number`, keeping its comment. False if not found."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError:
+        return False
+    table = None
+    for i, line in enumerate(lines):
+        header = re.match(r"\s*(\[\[?)\s*([^\]]+?)\s*\]", line)
+        if header:
+            table = header.group(2) if header.group(1) == "[" else None
+            continue
+        if table == "board":
+            m = re.match(r"(\s*number\s*=\s*)0+(\s*(#.*)?\r?\n?)$", line)
+            if m:
+                lines[i] = "%s%d%s" % (m.group(1), number, m.group(2))
+                with open(path, "w", encoding="utf-8") as f:
+                    f.writelines(lines)
+                return True
+    return False
+
+
+def views_supported():
+    data = gql('{ __type(name: "CreateProjectV2ViewInput") { name } }')
+    return bool(data.get("__type"))
+
+
+class Setup:
+    def __init__(self, cfg, args, out=print):
+        self.cfg, self.args, self.out = cfg, args, out
+        self.dry = args.dry_run
+        self.changes = 0
+        self.problems = 0
+
+    def say(self, line):
+        self.out(("[dry run] would " if self.dry else "") + line)
+
+    def run(self):
+        cfg, args = self.cfg, self.args
+        fields = required_fields(config.policy(cfg=cfg))
+        b = cfg["board"]
+        kind = b["owner_type"]
+        new = not b["number"]
+        if new:
+            login = b["owner"] or config.owner_login(cfg)
+            self.out("%sNo board yet (board.number is 0)." % ("[dry run] " if self.dry else ""))
+            self.say("create private project %r owned by %s %s" % (args.title, kind, login))
+            self.changes += 1
+            if self.dry:
+                owner_id(kind, login)
+                self.say("write the new number into %s" % self.toml_path())
+                project = {"id": None, "title": args.title, "url": None, "number": None,
+                           "fields": [NEW_STATUS], "views": []}
+            else:
+                project = create_project(kind, login, args.title)
+                self.out("Created %s" % project["url"])
+                self.save_number(project["number"])
+        else:
+            kind, login, number = config.board(cfg)
+            project = load_project(kind, login, number)
+            self.out("%sChecking %s (%s)" % ("[dry run] " if self.dry else "",
+                                             project["title"], project["url"]))
+            if not project.get("viewerCanUpdate"):
+                raise SetupError("you can't edit %s: ask its owner for write access" % project["url"])
+
+        self.project = project
+        for spec in fields:
+            self.check_field(spec, new)
+        self.check_views()
+
+        if not self.changes and not self.problems:
+            self.out("Nothing to do: the board has every field and view.")
+        elif self.problems:
+            self.out("%d thing(s) to fix by hand (above); then run board/setup again."
+                     % self.problems)
+        return 1 if self.problems else 0
+
+    def toml_path(self):
+        return os.path.join(self.cfg["_user_dir"], "board.toml")
+
+    def save_number(self, number):
+        path = self.toml_path()
+        if write_number(path, number):
+            if config.load(self.cfg["_user_dir"])["board"]["number"] != number:
+                raise SetupError("wrote %s but it doesn't read back number = %d: set it by hand"
+                                 % (path, number))
+            self.out("Wrote number = %d into %s" % (number, path))
+        else:
+            self.out("Add this under [board] in %s:\n  number = %d" % (path, number))
+            self.problems += 1
+
+    def check_field(self, spec, new):
+        name, kind, options = spec
+        found = [f for f in self.project["fields"] if f["name"] == name]
+        if not found:
+            self.create_field(name, kind, options)
+            return
+        field = found[0]
+        if field["dataType"] != kind:
+            self.out("Field %s is %s; board/sync needs %s. Rename or delete it in the browser."
+                     % (name, field["dataType"], kind))
+            self.problems += 1
+            return
+        if options is None:
+            return
+        have = [o["name"] for o in field["options"]]
+        want = [n for n, _, _ in options]
+        if have == want:
+            return
+        if new and name == "Status":
+            # A new project's Status (Todo / In Progress / Done) has no item values to lose.
+            self.say("set Status options: %s (was %s)" % (", ".join(want), ", ".join(have)))
+            self.changes += 1
+            if not self.dry:
+                data = gql('''mutation($f: ID!, $o: [ProjectV2SingleSelectFieldOptionInput!]) {
+                  updateProjectV2Field(input: {fieldId: $f, singleSelectOptions: $o}) {
+                    projectV2Field { ... on ProjectV2SingleSelectField { options { name } } } } }''',
+                           f=field["id"], o=options_input(options))
+                got = [o["name"] for o in data["updateProjectV2Field"]["projectV2Field"]["options"]]
+                if got != want:
+                    raise SetupError("Status options came back as %s" % ", ".join(got))
+            return
+        missing = [n for n in want if n not in have]
+        extra = [n for n in have if n not in want]
+        if missing:
+            self.out("Field %s lacks option(s): %s. Add them in the browser (not changed "
+                     "here: replacing options clears item values)." % (name, ", ".join(missing)))
+            self.problems += 1
+        if extra:
+            self.out("Field %s has option(s) board/setup doesn't use: %s (left as they are)."
+                     % (name, ", ".join(extra)))
+        if not missing and not extra:
+            self.out("Field %s options are in a different order: %s (left as they are)."
+                     % (name, ", ".join(have)))
+
+    def create_field(self, name, kind, options):
+        extra = {}
+        if options is not None:
+            extra["singleSelectOptions"] = options_input(options)
+            what = "%s, %s" % (kind.lower().replace("_", " "), ", ".join(n for n, _, _ in options))
+        elif kind == "ITERATION":
+            extra["iterationConfiguration"] = sprint_config(self.args.sprint_start)
+            what = "iteration, %d-day sprints from %s" % (SPRINT_DAYS, self.args.sprint_start)
+        else:
+            what = kind.lower()
+        self.say("create field %s (%s)" % (name, what))
+        self.changes += 1
+        if self.dry:
+            return
+        variables = {"input": dict(projectId=self.project["id"], name=name, dataType=kind, **extra)}
+        data = gql('''mutation($input: CreateProjectV2FieldInput!) {
+          createProjectV2Field(input: $input) { projectV2Field { %s } } }''' % FIELD_QUERY,
+                   **variables)
+        self.project["fields"].append(data["createProjectV2Field"]["projectV2Field"])
+
+    def check_views(self):
+        have = {v["name"]: v for v in self.project["views"]}
+        missing = [v for v in VIEWS if v[0] not in have]
+        for name, layout, filt, _ in VIEWS:
+            if name in have and (have[name].get("filter") or "") != filt:
+                self.out("View %s filters %r; the usual filter is %r (left as it is)."
+                         % (name, have[name].get("filter") or "", filt))
+        if not missing:
+            return
+        if not views_supported():
+            self.by_hand("This GitHub's API can't create views.", missing)
+            return
+        for i, (name, layout, filt, _) in enumerate(missing):
+            self.say("create view %s (%s, filter %s)" % (name, LAYOUT_NAMES[layout], filt))
+            self.changes += 1
+            if self.dry:
+                continue
+            try:
+                data = gql('''mutation($p: ID!, $n: String!, $l: ProjectV2ViewLayout!) {
+                  createProjectV2View(input: {projectId: $p, name: $n, layout: $l}) {
+                    projectV2View { id name } } }''', p=self.project["id"], n=name, l=layout)
+                view = data["createProjectV2View"]["projectV2View"]
+                gql('''mutation($v: ID!, $f: String!) { updateProjectV2View(input: {viewId: $v,
+                  filter: $f}) { projectV2View { id filter } } }''', v=view["id"], f=filt)
+            except SetupError as e:
+                self.by_hand("Creating view %s failed (%s)." % (name, e), missing[i:])
+                return
+        browser = ["%s: %s" % (n, b) for n, _, _, b in missing if b]
+        if browser:
+            self.out("Only the browser can set (change the view, then its tab's menu, "
+                     "Save changes): " + "; ".join(browser) + ".")
+
+
+    def by_hand(self, why, views):
+        self.out(why + " Add these in the browser (New view, then type the filter):")
+        for name, layout, filt, browser in views:
+            self.out("  %s (%s): %s%s" % (name, LAYOUT_NAMES[layout], filt,
+                                           "; " + browser if browser else ""))
+        self.problems += 1
+
+
+def parse_args(argv):
+    p = argparse.ArgumentParser(prog="board/setup", description="Create or check your board.")
+    p.add_argument("--dry-run", action="store_true", help="change nothing; print what it would do")
+    p.add_argument("--title", default="Dashboard", help="title for a new project")
+    p.add_argument("--sprint-start", type=date.fromisoformat, default=date.today(),
+                   metavar="YYYY-MM-DD", help="first sprint's start (default: today)")
+    return p.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    try:
+        return Setup(config.load(), args).run()
+    except (SetupError, config.ConfigError) as e:
+        print("setup: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

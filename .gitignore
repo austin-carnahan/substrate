@@ -1,0 +1,6 @@
+dist/
+.DS_Store
+__pycache__/
+# Your own folder: who you are, your systems, notes, skills and board settings.
+# ./install creates it from examples/user/. Never commit it.
+/user

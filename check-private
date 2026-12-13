@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Look for your private details in the files git tracks, before you commit.
+# Everything about you belongs in user/, which git ignores; this catches a
+# name, login or hostname that slipped into the shared files.
+#
+#   ./check-private        exit 1 and list the lines if anything is found
+#
+# What it looks for:
+#   - from user/board.toml: your login (or the one gh is logged in as), your
+#     machine's name if you set one, your board's and team boards' owners,
+#     your repos and their owners, your bot's name. Whole words, any case;
+#   - every line of user/private-terms.txt, if you have one: an extended
+#     regular expression each, case-sensitive (machine names, people, places).
+#     Lines starting with # are comments.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+user="${SUBSTRATE_USER:-$root/user}"
+cd "$root"
+git rev-parse --git-dir >/dev/null 2>&1 || { echo "check-private: not a git checkout" >&2; exit 2; }
+
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+SUBSTRATE_USER="$user" python3 - "$root" > "$tmp/fixed" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1] + "/board")
+import config
+try:
+    cfg = config.load()
+except config.ConfigError as e:
+    sys.exit("check-private: %s" % e)
+terms = {cfg["board"]["owner"], cfg["bot"]["slug"]}
+try:
+    terms.add(config.owner_login(cfg))
+except config.ConfigError:
+    pass  # no login to look for: not set, and gh isn't logged in
+if cfg["_file"] and config.read_toml(cfg["_file"]).get("owner", {}).get("machine"):
+    terms.add(cfg["owner"]["machine"])
+terms.update(t["owner"] for t in cfg["team_boards"])
+for repo in cfg["repos"]:
+    terms.update((repo, repo.split("/")[0]))
+for term in sorted(t for t in terms if t):
+    print(term)
+PY
+if [[ -f "$user/private-terms.txt" ]]; then
+  grep -v '^[[:space:]]*\(#.*\)\{0,1\}$' "$user/private-terms.txt" > "$tmp/regex" || true
+fi
+
+found=0
+if [[ -s "$tmp/fixed" ]] && git grep -I -n -i -w -F -f "$tmp/fixed" -- .; then found=1; fi
+if [[ -s "$tmp/regex" ]] && git grep -I -n -E -f "$tmp/regex" -- .; then found=1; fi
+if (( found )); then
+  echo "check-private: the lines above name something private. Move it to user/, or reword it." >&2
+  exit 1
+fi
+if [[ ! -s "$tmp/fixed" && ! -s "$tmp/regex" ]]; then
+  echo "check-private: nothing to look for yet (fill in user/board.toml, or add user/private-terms.txt)"
+else
+  echo "check-private: clean"
+fi
