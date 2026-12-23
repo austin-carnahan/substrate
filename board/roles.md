@@ -72,10 +72,11 @@ only ([client.md](client.md)). Decides for the owner where the project's
 brief allows it, when the checker couldn't answer a question, a coder
 changed the plan, or an item stays blocked; and writes the sprint status and
 the weekly review. Read-only like the checker: no Edit or Write tools.
-- Writes: one comment per decision, naming the line of the brief or the
-  document that allows it; an issue for enabling work, linked as blocking;
-  its two report comments on the brief. Never the brief's body, the repo, or
-  a board field.
+- Writes (it posts through `as-bot` itself; "read-only" is about the repo):
+  one comment per decision, naming the line of the brief or the document
+  that allows it; an issue for enabling work, linked as blocking; its two
+  report comments on the brief. Never the brief's body, the repo, or a
+  board field.
 - Outcomes: `complete` (decided, with the answer; or
   `complete: filed owner/repo#N scope=… difficulty=…`), `needs_answer` (the
   owner's call), `blocked`.

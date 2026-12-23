@@ -27,13 +27,17 @@ session at the dispatcher's model and effort.
 1. `~/.substrate/board/config.py`: the repo must be in `clients`; its value
    is the brief issue's number. Otherwise stop and say so.
 2. `~/.substrate/board/run-spec --role dispatcher --repo <repo>`: keep `rules`.
-3. Find the current sprint (dispatch skill, preflight 3) and the repo's
-   items in it.
+3. `~/.substrate/board/sync --sprints`: the current sprint's title and id.
+   The repo's items in it come from the board (dispatch skill, preflight 3).
 4. Read the brief's Agent field and act on it before anything else:
+   - **Blank:** nothing to act on.
    - **Implement** (the owner approved the draft): apply the latest weekly
-     review's "Next sprint" table. For each row set Sprint, Agent, Scope,
-     Difficulty and Priority as written; a row with a blank Agent gets none.
-     Then blank the brief's Agent and say what you applied.
+     review's "Next sprint" table. For each row set Sprint (the sprint the
+     table names; its id from `--sprints`), Agent, Scope, Difficulty and
+     Priority as written; a row with a blank Agent gets none. Then blank the
+     brief's Agent and say what you applied. With no review comment to
+     apply, don't guess: set the brief to Assess with a dispatcher comment
+     saying there is no draft, and suggest `/sprint plan`.
    - **Plan** (the owner wants a redraft): start the manager to revise the
      review comment from the owner's comments since; set the brief to Assess.
    - **Assess**: the draft is waiting on the owner. Carry on with the sprint
@@ -44,13 +48,17 @@ session at the dispatcher's model and effort.
 1. Run the dispatch skill for the repo: `/dispatch --repo <repo>` (pass
    `--unattended` on). Repeat while the last pass moved an item to Implement,
    up to `rules.passes` passes. Dispatch holds the lock and syncs.
-2. Start the manager for the **sprint status**: one comment on the brief,
-   first line `<!-- agent:manager sprint <title> -->`, updated in place
-   (`as-bot … gh api -X PATCH repos/O/R/issues/comments/<id>`; a new comment
-   at the first standup of a sprint). Give it the sprint's items with their
-   Agent, Status and links, and what this standup did. It writes, within the
-   `report` ceiling: the sprint goal; each item's state in a line; what the
-   manager added; what's blocked and why; what needs the owner.
+2. With no items of the repo in the sprint, skip this step and say so.
+   Otherwise start the manager for the **sprint status**: one comment on
+   the brief per sprint, first line `<!-- agent:manager sprint <title> -->`.
+   Look for this sprint's among the brief's comments
+   (`gh api --paginate repos/O/R/issues/<brief>/comments`) and give the
+   manager its id if it exists. The manager posts it, or updates it in
+   place (`as-bot … gh api -X PATCH repos/O/R/issues/comments/<id>`); you
+   don't. Give it the sprint's items with their Agent, Status and links,
+   and what this standup did. It writes, within the `report` ceiling: the
+   sprint goal; each item's state in a line; what the manager added; what's
+   blocked and why; what needs the owner.
 3. Report: dispatch's report, plus the status comment's link.
 
 ## review
@@ -65,7 +73,8 @@ backlog (open items with no Sprint) and the sprint status. It writes the
 - **Carried over**, and for anything carried twice: split it or drop it.
 - **Retro:** what slipped and why; one or two changes to try.
 - **Backlog:** issues to split, clarify or close, as proposals.
-- **Next sprint:** the goal in a sentence, then a table with columns Issue,
+- **Next sprint:** which sprint (its title), the goal in a sentence, then a
+  table with columns Issue,
   Agent (Plan, Implement, or blank to keep it for the owner), Scope,
   Difficulty, Priority, and a line of reasoning per row. Sized to the
   owner's usage limits and the review limit.
@@ -78,8 +87,9 @@ together instead and continue with `plan`.
 ## plan
 
 With the owner, in the session. Walk through the review's draft: what
-shipped (show it), then the next sprint row by row. Apply what they decide
-to the board. Then bring the brief's body up to date with what was agreed
+shipped (show it), then the next sprint row by row. For a repo's first
+sprint there is no draft: build the table with them from the backlog and
+the brief. Apply what they decide to the board. Then bring the brief's body up to date with what was agreed
 (goal, release targets, decisions with today's date, Read first), edited
 with the owner's `gh` so the edit is theirs: show them the change first.
 Blank the brief's Agent. This is the only place the brief's body changes.

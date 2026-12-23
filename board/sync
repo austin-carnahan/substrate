@@ -28,6 +28,11 @@ see what would change. --repo owner/name limits steps 2 to 6 to that one repo's
 issues (a standup for one project must not add, move or roll over the others);
 the sprint calendar is still kept. Which board, team boards and repos:
 board/config.py.
+
+    board/sync --sprints     change nothing: print the Sprint field's sprints as
+                             JSON ({"current": title or null, "sprints": [{id,
+                             title, startDate, duration, current, ended}]}),
+                             for setting an item's Sprint by id
 Offline tests: python3 -I board/test_sync.py
 """
 import json
@@ -219,6 +224,16 @@ def roll_over(project, issues, today):
             set_value(project, issue["_mine"]["id"], project["carried_field"], {"number": count})
 
 
+def sprint_list(config, today):
+    """--sprints: every sprint, oldest first, saying which is current."""
+    now = current_iteration(config, today)
+    return {"current": now["title"] if now else None,
+            "sprints": [dict({k: it[k] for k in ("id", "title", "startDate", "duration")},
+                             current=bool(now) and it["id"] == now["id"],
+                             ended=end_of(it) <= today)
+                        for it in all_iterations(config)]}
+
+
 def paged(query, path, **variables):
     cursor = None
     while True:
@@ -334,11 +349,20 @@ def main():
     if args in (["-h"], ["--help"]):
         print(__doc__)
         return
-    parsed = parse_args(args)
+    parsed = (True, None) if args == ["--sprints"] else parse_args(args)
     if parsed is None:
         # Anything else must not fall through to a live run.
-        sys.exit("usage: board/sync [--dry-run] [--repo owner/name]")
+        sys.exit("usage: board/sync [--dry-run] [--repo owner/name] | --sprints")
     DRY, only = parsed
+    if args == ["--sprints"]:
+        try:
+            sprint = load_project(*config.board(config.load()), dashboard=True).get("sprint")
+        except config.ConfigError as e:
+            sys.exit("sync: %s" % e)
+        if not sprint:
+            sys.exit("sync: the board has no Sprint iteration field (board/setup adds it)")
+        print(json.dumps(sprint_list(sprint["config"], date.today())))
+        return
     try:
         cfg = config.load()
         if only is not None and only not in cfg["repos"]:

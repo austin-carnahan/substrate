@@ -52,6 +52,16 @@ class Iterations(unittest.TestCase):
         self.assertEqual(sync.current_iteration(config, date(2026, 12, 21))["id"], "s2")
         self.assertEqual(sync.ended_ids(config, date(2026, 12, 21)), {"s0", "s1"})
 
+    def test_sprint_list(self):
+        got = sync.sprint_list(later_config(), date(2026, 12, 22))
+        self.assertEqual(got["current"], "Sprint 2")
+        self.assertEqual([s["title"] for s in got["sprints"]],
+                         ["Sprint %d" % n for n in range(6)])
+        self.assertEqual([s["title"] for s in got["sprints"] if s["ended"]],
+                         ["Sprint 0", "Sprint 1"])
+        self.assertEqual([s["id"] for s in got["sprints"] if s["current"]], ["s2"])
+        self.assertIsNone(sync.sprint_list(dashboard_config(), date(2027, 3, 1))["current"])
+
     def test_no_current(self):
         self.assertIsNone(sync.current_iteration(dashboard_config(), date(2027, 2, 1)))
 
@@ -273,7 +283,8 @@ class Arguments(unittest.TestCase):
         self.assertIn("[repos]", out.stderr)
 
     def test_sync_rejects_unknown_arguments(self):
-        for args in (["--dryrun"], ["-n"], ["--dry-run", "extra"], ["--repo"]):
+        for args in (["--dryrun"], ["-n"], ["--dry-run", "extra"], ["--repo"],
+                     ["--sprints", "--dry-run"], ["--sprints", "extra"]):
             out = self.run_script("sync", *args)
             self.assertNotEqual(out.returncode, 0, args)
             self.assertIn("usage", out.stderr)

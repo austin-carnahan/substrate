@@ -66,7 +66,8 @@ commit: `user/` is private and outside git.
    Say so if either is missing; they are the owner's to do.
 4. Add `"owner/name" = <brief number>` under `[clients]`; `--check`; show
    `board/run-spec --role dispatcher --repo owner/name`.
-5. Run the first `/sprint standup owner/name` with the owner there.
+5. Plan the first sprint with them (`/sprint plan owner/name`), then run
+   the first `/sprint standup owner/name` with them there.
 6. Scheduling is a separate step and the owner's call: go through "Check
    before scheduling" in `board/client.md` with them first. The two prompts
    to schedule are `/sprint standup owner/name --unattended` (daily) and

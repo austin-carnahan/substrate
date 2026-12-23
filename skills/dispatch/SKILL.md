@@ -61,6 +61,7 @@ settings) rules replace some moves to Assess: `board/client.md`, applied in §5.
    open. With each: repo, number, Difficulty, Scope (`item-list` keys `difficulty`,
    `scope`), Priority, Sprint, Status.
    `gh project item-list <board.number> --owner <board.owner> --format json --limit 300`.
+   (`~/.substrate/board/sync --sprints` lists the sprints, with the current one.)
    **Sprint gate:** keep only items whose Sprint is the current one: its
    `startDate` ≤ today < `startDate` + `duration` days. Issues named on the
    command line skip the gate; a blank Agent field still means skip. Never
@@ -73,7 +74,9 @@ settings) rules replace some moves to Assess: `board/client.md`, applied in §5.
    ready" (`protocol.md`, PR reviews). Which PR:
    `~/.substrate/board/issue-pr <repo> <n>`. Its `adopt` is the only PR you
    pick up yourself (the owner's or the bot's, from the repo itself); report
-   each one under `skipped` with its reason and leave it alone. A named
+   each one under `skipped` with its reason and leave it alone. With
+   something skipped and nothing adopted, skip the item too: don't open a
+   second PR. A named
    `owner/repo#<PR>` with no board issue is the same, with no board moves,
    default Difficulty and Scope, and a report instead of a comment; the
    owner naming it is what allows it, so never with `--unattended`.
@@ -155,7 +158,7 @@ ones. Post the owner's in-session feedback as a relay comment
 | `plan_changed` | Agent → Assess; dispatcher comment saying what changed |
 | `needs_answer`, checker answered (`complete`) | continue the same sub-agent (SendMessage) with the answer and citation |
 | `needs_answer`, checker couldn't | make sure the question is on the issue; Agent → Assess; dispatcher comment |
-| `blocked`, `escalation_requested` | Agent → Assess, the reason in the dispatcher comment. Nothing escalates or retries automatically |
+| `blocked`, `escalation_requested` | Agent → Assess, the reason in the dispatcher comment. Outside a client repo nothing escalates or retries automatically |
 | failed or unclear | Status back to what it was; report it |
 
 **In a client repo** (`rules.client`), first apply `board/client.md` ("What
