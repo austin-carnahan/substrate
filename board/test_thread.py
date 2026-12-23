@@ -113,6 +113,12 @@ class Body(unittest.TestCase):
         got = self.body(STRANGER, [("2026-01-02T00:00:00Z", MATE)])
         self.assertEqual((got["by"], got["trusted"]), ("team", True))
 
+    def test_another_apps_edit_counts_as_an_outsiders(self):
+        other = {"__typename": "Bot", "login": "some-workflow"}
+        self.assertFalse(self.body(OWNER, [("2026-01-02T00:00:00Z", other)])["trusted"])
+        again = [("2026-01-02T00:00:00Z", other), ("2026-01-03T00:00:00Z", OWNER)]
+        self.assertEqual(self.body(OWNER, again)["by"], "owner")
+
     def test_a_teammates_issue(self):
         self.assertEqual(self.body(MATE)["by"], "team")
         self.assertEqual(self.body(MATE, [("2026-01-02T00:00:00Z", MATE)])["by"], "team")
@@ -190,6 +196,18 @@ class Entries(unittest.TestCase):
         self.assertEqual(got["counts"]["new_feedback"], 1)
         self.assertTrue(got["others"][0]["new"])
 
+    def test_a_relay_stays_new(self):
+        relay = "<!-- agent:dispatcher relay -->\nThe owner said: use SDL2."
+        got = build(comments=[
+            text(1, BOT, "<!-- agent:dispatcher -->\nPlan ready.", "2026-01-01T00:00:00Z"),
+            text(2, BOT, relay, "2026-01-02T00:00:00Z")])
+        self.assertEqual(got["since"], "2026-01-01T00:00:00Z")
+        self.assertEqual([(e["id"], e["feedback"], e["new"]) for e in got["ours"]],
+                         [(1, False, False), (2, True, True)])
+        self.assertEqual(got["counts"]["new_feedback"], 1)
+        alone = build(comments=[text(2, BOT, relay, "2026-01-02T00:00:00Z")])
+        self.assertEqual((alone["since"], alone["counts"]["new_feedback"]), (None, 1))
+
     def test_no_dispatcher_comment_and_a_given_since(self):
         comments = [text(1, OWNER, "One", "2026-01-01T00:00:00Z"),
                     text(2, OWNER, "Two", "2026-01-03T00:00:00Z")]
@@ -208,6 +226,8 @@ class Entries(unittest.TestCase):
         self.assertEqual(build(comments=mk((BOT, blocked), (BOT, other),
                                            (BOT, blocked)))["blocked_notes"], 1)
         self.assertEqual(build(comments=mk((BOT, blocked), (BOT, other)))["blocked_notes"], 0)
+        relay = "<!-- agent:dispatcher relay -->\nTry again."
+        self.assertEqual(build(comments=mk((BOT, blocked), (BOT, relay)))["blocked_notes"], 1)
         # Anyone else's "blocked" note counts for nothing.
         self.assertEqual(build(comments=mk((STRANGER, blocked), (STRANGER, blocked),
                                            (MATE, blocked)))["blocked_notes"], 0)

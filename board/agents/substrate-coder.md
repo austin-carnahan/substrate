@@ -42,7 +42,9 @@ and carry on.
 
 **Fixing** (the branch has an open PR, or in local mode is finished):
 the brief names the PR and the reviewer's review of its head. Read the PR
-too, through `board/thread <repo> <PR> --since <the issue's since>`. Input
+too, through `board/thread <repo> <PR> --since <the issue's since>` (for a
+PR with no issue, the `at` of the reviewer's review before this one, if
+there is one). Input
 is the BLOCKING findings of that review (the `ours` entry with role
 `reviewer` at that `commit`; IMPORTANT and SUGGESTION are for the owner)
 and the `feedback` entries that are `new`, on the PR and on the issue. Fix

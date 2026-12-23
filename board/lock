@@ -88,7 +88,8 @@ def take(lock, note, machine, stale_hours, now=None):
             return 1, "lock: %s. Another dispatcher is running; start nothing." % describe(info, now)
         token = write(lock, note, machine, now)
         if (read(lock) or {}).get("token") != token:
-            # Two runs found it stale at once and the other wrote last.
+            # Two runs found it stale at once and the other wrote last. This
+            # narrows that race; it can't close it.
             return 1, "lock: another run took it over just now; start nothing."
         return 0, ("lock: taken, token %s. Taken over from a run that never released it "
                    "(%s; stale after %s hours): check its issues for work left In progress."
