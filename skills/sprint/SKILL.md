@@ -1,0 +1,91 @@
+---
+name: sprint
+description: "Run a client repo's sprint meetings: the daily standup (sync, dispatch, status), the weekly review (what shipped, retro, the next sprint's draft) and sprint planning with the owner. Use when the owner types /sprint, asks for a standup, a sprint review or sprint planning for a repo, or a scheduled task starts one."
+---
+
+# Sprint: a client repo's meetings
+
+Last checked: 2026-12-22. For a repo listed under `[clients]` in the
+settings; background in `~/.substrate/board/client.md` (read it first) and
+`~/.substrate/board/sprints.md`. Lead-mode repos keep the meetings in
+sprints.md, run by the owner.
+
+**Arguments:** `/sprint standup <owner/repo>`, `/sprint review <owner/repo>`,
+`/sprint plan <owner/repo>`. `--unattended` marks a scheduled run with
+nobody there: never ask a question (park it at Assess, or say it in the
+report), and `plan` isn't available. `--dry-run` reports and changes nothing.
+
+You run the meeting the way the dispatcher runs the queue: you read the
+board, start sub-agents and set fields; the **manager** sub-agent
+(`substrate-manager`, at `board/run-spec --role manager`, passing `model`
+and `effort`) does the judging and the writing. Board fields use the owner's
+`gh`; everything posted goes through `~/.substrate/board/as-bot`. Start this
+session at the dispatcher's model and effort.
+
+## Every meeting starts the same way
+
+1. `~/.substrate/board/config.py`: the repo must be in `clients`; its value
+   is the brief issue's number. Otherwise stop and say so.
+2. `~/.substrate/board/run-spec --role dispatcher --repo <repo>`: keep `rules`.
+3. Find the current sprint (dispatch skill, preflight 3) and the repo's
+   items in it.
+4. Read the brief's Agent field and act on it before anything else:
+   - **Implement** (the owner approved the draft): apply the latest weekly
+     review's "Next sprint" table. For each row set Sprint, Agent, Scope,
+     Difficulty and Priority as written; a row with a blank Agent gets none.
+     Then blank the brief's Agent and say what you applied.
+   - **Plan** (the owner wants a redraft): start the manager to revise the
+     review comment from the owner's comments since; set the brief to Assess.
+   - **Assess**: the draft is waiting on the owner. Carry on with the sprint
+     as it stands.
+
+## standup
+
+1. Run the dispatch skill for the repo: `/dispatch --repo <repo>` (pass
+   `--unattended` on). Repeat while the last pass moved an item to Implement,
+   up to `rules.passes` passes. Dispatch holds the lock and syncs.
+2. Start the manager for the **sprint status**: one comment on the brief,
+   first line `<!-- agent:manager sprint <title> -->`, updated in place
+   (`as-bot … gh api -X PATCH repos/O/R/issues/comments/<id>`; a new comment
+   at the first standup of a sprint). Give it the sprint's items with their
+   Agent, Status and links, and what this standup did. It writes, within the
+   `report` ceiling: the sprint goal; each item's state in a line; what the
+   manager added; what's blocked and why; what needs the owner.
+3. Report: dispatch's report, plus the status comment's link.
+
+## review
+
+Once a sprint, on its last day or the first of the next. Give the manager
+the sprint's merged PRs and closed issues, the open items with Carried, the
+backlog (open items with no Sprint) and the sprint status. It writes the
+**weekly review**: a new comment on the brief, first line
+`<!-- agent:manager review <title> -->`, within the `report` ceiling:
+
+- **Shipped**, demos first: for each merged PR, its "How to see it".
+- **Carried over**, and for anything carried twice: split it or drop it.
+- **Retro:** what slipped and why; one or two changes to try.
+- **Backlog:** issues to split, clarify or close, as proposals.
+- **Next sprint:** the goal in a sentence, then a table with columns Issue,
+  Agent (Plan, Implement, or blank to keep it for the owner), Scope,
+  Difficulty, Priority, and a line of reasoning per row. Sized to the
+  owner's usage limits and the review limit.
+
+Then set the brief's Agent → Assess and post a dispatcher comment
+mentioning the owner: approve by setting the brief to Implement, or to Plan
+with a comment for a redraft. With the owner in the session, go through it
+together instead and continue with `plan`.
+
+## plan
+
+With the owner, in the session. Walk through the review's draft: what
+shipped (show it), then the next sprint row by row. Apply what they decide
+to the board. Then bring the brief's body up to date with what was agreed
+(goal, release targets, decisions with today's date, Read first), edited
+with the owner's `gh` so the edit is theirs: show them the change first.
+Blank the brief's Agent. This is the only place the brief's body changes.
+
+## Never
+
+- Edit the brief's body in an unattended run, or put the brief in a sprint.
+- Set Agent on an item the approved draft left blank.
+- Anything the dispatch skill's own "Never" list forbids.

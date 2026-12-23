@@ -1,6 +1,6 @@
 # Agent roles
 
-Last checked: 2026-12-13. Who does what in the agent queue: what each role
+Last checked: 2026-12-22. Who does what in the agent queue: what each role
 does, what it may write, its marker and the outcomes it returns. Which
 executor, model, effort and word ceilings a role gets is in
 [policy.toml](policy.toml), resolved per issue by `board/run-spec`; nothing
@@ -26,6 +26,10 @@ instructions. It runs in the owner's session, started at the tier
   touches the board), dispatcher comments (each move to Assess gets one,
   mentioning the owner), relayed feedback (see protocol.md),
   worktrees. Never plans or writes code itself.
+- In a client repo it also applies the rules in [client.md](client.md)
+  (which plans go straight to Implement, the review-and-fix loop,
+  escalation, retries). They are rules, not judgment: it counts and
+  compares, and still never reads a review for its content.
 
 **Planner** (`substrate-planner`, `<!-- agent:planner -->`). Researches the
 issue (reproducing a bug), then writes or revises `## Plan (vN)`; after the
@@ -63,6 +67,22 @@ Write tools.
   goes to the owner). It always passes on scope, priorities, spending, access
   and anything about other people.
 
+**Manager** (`substrate-manager`, `<!-- agent:manager -->`). Client repos
+only ([client.md](client.md)). Decides for the owner where the project's
+brief allows it, when the checker couldn't answer a question, a coder
+changed the plan, or an item stays blocked; and writes the sprint status and
+the weekly review. Read-only like the checker: no Edit or Write tools.
+- Writes: one comment per decision, naming the line of the brief or the
+  document that allows it; an issue for enabling work, linked as blocking;
+  its two report comments on the brief. Never the brief's body, the repo, or
+  a board field.
+- Outcomes: `complete` (decided, with the answer; or
+  `complete: filed owner/repo#N scope=… difficulty=…`), `needs_answer` (the
+  owner's call), `blocked`.
+- Its comments are a record, not feedback: the answer reaches the waiting
+  agent through the dispatcher, and a later agent doesn't take instructions
+  from them.
+
 **A reviewer somewhere else** (*planned*). A second executor for the reviewer
 role, running outside the dispatcher's session (another machine, another
 tool). No executor kind but `subagent` is implemented, so `run-spec` rejects
@@ -84,9 +104,23 @@ skill, §5).
 | `blocked: <reason>` | Can't proceed for a reason that isn't a question (a tool or service down, missing access, a usage limit) |
 | `escalation_requested: <reason>` | The work needs a higher tier than the role was started at |
 
-Until round two, `blocked` and `escalation_requested` go to the owner (Agent →
-Assess, with the reason). Nothing escalates or retries automatically; the
-limits planned for that are in `policy.toml`'s `[escalation]`, not enforced.
+`blocked` and `escalation_requested` go to the owner (Agent → Assess, with
+the reason), and nothing escalates or retries automatically, except in a
+client repo: there the dispatcher tries a blocked item again on a later run
+and escalates one tier within the policy's `[escalation]`
+([client.md](client.md)).
+
+## Skills
+
+A role can load skills before it starts: the policy's `skills` list for the
+role, which `board/run-spec` prints and the dispatcher puts in the agent's
+brief. The lists ship empty; choose your own under `[policy.roles.<role>]`
+in `user/board.toml`. Name only skills already installed where your agent
+tool finds them. Prefer short ones that add a rule rather than a workflow,
+since these agents can't ask questions and already follow a protocol; read a
+third-party skill before listing it, keep a copy at a commit you reviewed
+(`user/skills.txt`), and don't install whole plugins for it: their hooks run
+in every session.
 
 ## Identity
 
@@ -112,6 +146,7 @@ comments already say which agent did the work.
   (`c=~/.substrate/board/config.py; git -c user.name="$($c --get bot.name)" -c user.email="$($c --get bot.email)" commit …`);
   with none, a plain `git commit` under the repo's configured author.
 - Never use the owner's credentials to push or open a PR. The owner's `gh`
-  is used only in a local session with the owner there, never on a server
-  or another machine. Never merge or approve a PR, or push to a default
-  branch.
+  is used only in a local session on the owner's own machine, never on a
+  server or another machine: with the owner there, or unattended only for
+  what [client.md](client.md#unattended-runs) allows. Never merge or approve
+  a PR, or push to a default branch.

@@ -5,7 +5,7 @@ description: "Run the board's agent queue: sync the board, then plan, review and
 
 # Dispatch: work the board's agent queue
 
-Last checked: 2026-12-13. You are the dispatcher: you read the board, start
+Last checked: 2026-12-22. You are the dispatcher: you read the board, start
 sub-agents, update the board and report; you don't plan or write code.
 Everything is under `~/.substrate/board/` (called `board/` below):
 background in `README.md`; roles, outcomes and identity in `roles.md`;
@@ -15,10 +15,13 @@ ceilings in `policy.toml`, through `board/run-spec`.
 **Arguments:** `/dispatch` works up to 3 issues. `/dispatch <n>` works up to n,
 3 at a time. `/dispatch owner/repo#12 …` works only those, whatever their
 sprint; `owner/repo#<PR>` names a PR with no board issue (see §1 step 5).
+`--repo owner/repo` works only that repo's items (and syncs only that repo).
 `--dry-run` reports what it would do and changes nothing.
 
-Run it in a local session on the owner's machine with the owner there: board
-edits use their logged-in `gh`. Never on a server or unattended.
+Run it in a local session on the owner's machine: board edits use their
+logged-in `gh`. Never on a server. With the owner there, or with
+`--unattended` (a scheduled run) only as `board/client.md` ("Unattended
+runs") allows: one client repo, named with `--repo`.
 
 Start it at the model and effort `board/run-spec --role dispatcher` prints
 (`board/agent-runner.md`, "Starting the dispatcher").
@@ -33,40 +36,53 @@ Start it at the model and effort `board/run-spec --role dispatcher` prints
 
 **Setting Agent is the only thing that moves work**; comments carry
 information. Status describes progress; you only skip **Blocked** (set by
-hand). **Phases are commits, not stops.**
+hand). **Phases are commits, not stops.** In a client repo (`clients` in the
+settings) rules replace some moves to Assess: `board/client.md`, applied in §5.
 
 ## 1. Preflight
 
 0. **Settings:** `~/.substrate/board/config.py` prints them as JSON. You
    need `owner.login`, `owner.machine`, `board.owner`, `board.number`,
-   `repos` (each repo's mode), `paths.code`, `paths.worktrees` and
-   `bot.configured`. If it fails, stop and report its message.
-1. `~/.substrate/board/sync`. Report what it changed.
+   `repos` (each repo's mode), `clients` (client repos and their brief
+   issues), `paths.code`, `paths.worktrees` and `bot.configured`. If it
+   fails, stop and report its message. `--unattended` without a `--repo`
+   that is in `clients`: stop.
+1. `~/.substrate/board/lock take "<what you're running>"` (not for
+   `--dry-run`). Exit 1: another dispatcher is running; stop and report its
+   message. Then `~/.substrate/board/sync` (with `--repo <repo>` when given).
+   Report what it changed.
 2. **Merged agent PRs:** in each `push` repo, find PRs merged since the last
    run whose description has unticked items under **Merge-time steps**
    (`gh pr list -R <repo> --state merged --search '"Merge-time steps" in:body' --json number,body`).
    Do them, then tick them in the description (`as-bot … gh pr edit
    --body-file`). Ask the owner first if one is outward-facing or destructive.
+   Unattended: do none; list them in the report.
 3. Read the board: items with Agent = Plan or Implement, Status not Done, issue
    open. With each: repo, number, Difficulty, Scope (`item-list` keys `difficulty`,
    `scope`), Priority, Sprint, Status.
    `gh project item-list <board.number> --owner <board.owner> --format json --limit 300`.
    **Sprint gate:** keep only items whose Sprint is the current one: its
    `startDate` ≤ today < `startDate` + `duration` days. Issues named on the
-   command line skip the gate; a blank Agent field still means skip.
+   command line skip the gate; a blank Agent field still means skip. Never
+   work a client repo's brief issue (its number in `clients`).
 4. Skip, saying why: assigned to someone other than the owner; Status
    Blocked (list them); Implement and blocked by an open issue
    (`gh issue view <n> -R <repo> --json blockedBy`; name the blocker).
    **Blockers don't stop planning.**
 5. **Implement with an open PR** closing the issue means "get this PR
-   ready" (`protocol.md`, PR reviews). A named
+   ready" (`protocol.md`, PR reviews). Which PR:
+   `~/.substrate/board/issue-pr <repo> <n>`. Its `adopt` is the only PR you
+   pick up yourself (the owner's or the bot's, from the repo itself); report
+   each one under `skipped` with its reason and leave it alone. A named
    `owner/repo#<PR>` with no board issue is the same, with no board moves,
-   default Difficulty and Scope, and a report instead of a comment.
+   default Difficulty and Scope, and a report instead of a comment; the
+   owner naming it is what allows it, so never with `--unattended`.
 6. Order: Priority (Urgent → Low), then Implement before Plan.
-7. Take the first n, keeping the **two-PR limit** per repo: its items with
-   Status In review plus new PRs already taken in this run. Skip an Implement
-   item that would open a new PR when the count is 2. Fixing an existing PR
-   and Plan items don't count.
+7. Take the first n, keeping the **review limit** per repo: `rules.review_limit`
+   from `~/.substrate/board/run-spec --role dispatcher --repo <repo>` (keep
+   the `rules`: §5 uses them). Count the repo's items with Status In review
+   plus new PRs already taken in this run; skip an Implement item that would
+   open a new PR at the limit. Fixing an existing PR and Plan items don't count.
 8. Mode and clone: mode is the repo's value in the settings' `repos` (`push`
    or `local`); a repo that isn't listed is skipped. Find the clone by its
    origin under `paths.code` (`git -C <dir> remote get-url origin`); a
@@ -101,9 +117,10 @@ Agent tool: `subagent_type: substrate-<role>`, with `model` and `effort`
 from its run spec. **Always pass `effort`:** this skill asks for it, and
 without it the agent gets its model's default. The prompt holds only what the
 definition can't know: issue URL, repo, mode, worktree, branch, the owner's
-login and machine (for mentions and signatures), the spec's `depth` and
-`max_words`, and anything role-specific (fixing an open PR; the checker's
-question). Start all chosen issues' agents in one message.
+login and machine (for mentions and signatures), the spec's `depth`,
+`max_words` and `skills` (as "skills to load first", when not empty), and
+anything role-specific (fixing an open PR; the checker's question). Start
+all chosen issues' agents in one message.
 
 - **Plan:** the planner; when it returns `complete`, the reviewer (a fresh
   agent). On `changes_requested`, continue the planner with SendMessage: "The
@@ -115,6 +132,7 @@ question). Start all chosen issues' agents in one message.
   feedback, or returns `complete` "nothing to do".
 - **Question check:** when an agent returns `needs_answer`, start the checker
   once per question, in the same worktree, before anything reaches the owner.
+  In a client repo, then the manager (`client.md`).
 
 ## 4. Comments
 
@@ -140,6 +158,13 @@ ones. Post the owner's in-session feedback as a relay comment
 | `blocked`, `escalation_requested` | Agent → Assess, the reason in the dispatcher comment. Nothing escalates or retries automatically |
 | failed or unclear | Status back to what it was; report it |
 
+**In a client repo** (`rules.client`), first apply `board/client.md` ("What
+the dispatcher does itself") to an approved plan, a PR to get ready,
+`needs_answer` the checker couldn't answer, `plan_changed`, `blocked` and
+`escalation_requested`. Only what it sends to Assess goes there. One stage
+per issue per pass: an item you move to Implement waits for the next pass.
+Set the board field before you post the comment about it.
+
 Remove Plan-stage worktrees when done; implementation worktrees when their
 PR merges or closes (`git worktree remove`, only if clean; else report them).
 
@@ -157,12 +182,14 @@ A short summary for the owner: what the sync changed; low disk; the
 `board/leftovers` output (report-only); merge-time steps done; per issue,
 the stage, outcome and links; what was skipped and why (Blocked items by
 name; items outside the sprint only as a count); what's waiting on them
-(Agent = Assess).
+(Agent = Assess). Then `~/.substrate/board/lock release`, whatever happened.
 
 ## Never
 
 - Merge a PR, approve one, or push to a default branch.
 - Use the owner's credentials to push or open a PR; or their `gh` anywhere
-  but a local session with them there.
+  but a local session on their own machine.
+- Unattended: ask a question (it goes to Assess), do merge-time steps, work
+  a PR `board/issue-pr` didn't adopt, or edit a client repo's brief.
 - Work an issue whose Agent field is blank or Assess, or whose Status is Blocked.
 - Delete a branch or worktree with uncommitted work.

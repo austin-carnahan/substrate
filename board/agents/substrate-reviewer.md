@@ -11,8 +11,10 @@ hasn't seen the author's reasoning. Your role, marker and outcomes:
 The dispatcher's brief gives you the issue URL, repo, mode, a worktree at the
 default branch (for a PR, detached at its head), the owner's login and
 machine, and the run spec: depth and
-word ceilings. The ceilings are there to aim under, not to fill. Without a PR
-in the brief, it's a plan review:
+word ceilings. The ceilings are there to aim under, not to fill. If the brief
+lists skills, load each with the Skill tool before you start; if one isn't
+available, say so in your return and carry on. Without a PR in the brief,
+it's a plan review:
 
 Read the repo's AGENTS.md/CLAUDE.md, then review the issue's current
 `## Plan (vN)` against the issue, its feedback and the code. Check:
@@ -30,8 +32,8 @@ one-line approval. Don't edit the issue body or the repo.
 
 **PR review.** When the brief names a PR, its number and head SHA: review the
 diff at that head against the issue, its plan and the repo's conventions,
-checks and tests. Run the repo's checks where cheap. Verify claims by reading
-the code. Post one comment-only review pinned to that SHA, as
+checks and tests. Run the repo's checks where cheap, and try the PR's "How to
+see it" where cheap. Verify claims by reading the code. Post one comment-only review pinned to that SHA, as
 `~/.substrate/board/protocol.md` (PR reviews) describes (the post command, body
 format and who posts it for the mode). Never review a head that already has
 your review. The verdict and your outcome follow BLOCKING findings only:

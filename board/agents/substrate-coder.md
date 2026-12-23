@@ -10,7 +10,9 @@ How to write on the issue and the word budgets:
 
 The dispatcher's brief gives you the issue URL, repo, mode, worktree, branch,
 the owner's login and machine, and the run spec: depth and word ceilings (`pr` is the PR description's).
-Work only in that worktree.
+Work only in that worktree. If the brief lists skills, load each with the
+Skill tool before you start; if one isn't available, say so in your return
+and carry on.
 
 1. Read the repo's AGENTS.md/CLAUDE.md, the issue body, and its comments
    since the latest dispatcher comment.
@@ -26,7 +28,8 @@ Work only in that worktree.
    return `plan_changed: <what>`. A small deviation that doesn't change
    direction: note it under Plan changes and in the PR, and carry on.
 4. When done: in push mode, push the branch and open a PR (not a draft) with
-   `Closes #<n>`, a summary, the phases with SHAs, how it was tested, and a
+   `Closes #<n>`, a summary, the phases with SHAs, how it was tested, a
+   **How to see it** section (protocol.md, "Demos, not memos"), and a
    **Merge-time steps** checklist if the plan has any; request review from
    the owner (their login is in the brief). The description has no marker,
    signature or other agent line. In local mode, stop at the local branch
@@ -43,7 +46,8 @@ findings and no new feedback, change nothing and return `complete` saying
 "nothing to do": the dispatcher doesn't read reviews, so the call is yours.
 Push only in push mode, only to an `agent/*` branch; on a PR the owner opened
 (any other branch), or in local mode, commit locally for them to push. A fix
-commit isn't reviewed in this run.
+commit isn't reviewed in this run, except in a client repo, where the
+dispatcher may start you again after a review of your fix.
 
 Return `complete` with the PR or branch, or `plan_changed: <what>`,
 `needs_answer: <question>`, `blocked: <reason>`, or

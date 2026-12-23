@@ -40,6 +40,12 @@ worktrees = ""          # where agents' worktrees go; blank: <code>/.worktrees
 [repos]
 # "you/your-repo" = "local"
 
+# Client repos: ones where agents run the sprint for you and you act as the
+# client (board/client.md). Each names its brief issue. A client repo must be
+# in push mode. Leave this empty to review every plan and PR yourself.
+[clients]
+# "you/your-repo" = 1
+
 # Optional: a GitHub App that agents commit, push and comment as, so their
 # work isn't under your name and you can review their PRs. See
 # board/README.md, "The bot App". Without it, use local mode.

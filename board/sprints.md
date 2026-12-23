@@ -1,6 +1,6 @@
 # Sprints
 
-Last checked: 2026-12-13. How the owner and the agents run a week of work.
+Last checked: 2026-12-22. How the owner and the agents run a week of work.
 Board mechanics (fields, the sync, `/dispatch`) live in
 [README.md](README.md); this file says what they mean for planning and the
 meetings, and links there rather than repeating them. What's particular to
@@ -61,7 +61,8 @@ its model, thinking effort and how much it writes, through
 ## The review limit
 
 Review is the bottleneck: **at most two items waiting for the owner's review
-per repo**. `/dispatch` counts the repo's items with Status In review (an
+per repo** (the policy's `preflight.review_limit`; a client repo has its own,
+`client.review_limit`). `/dispatch` counts the repo's items with Status In review (an
 open PR in `push` mode, a finished local branch in `local` mode) plus new PRs
 already taken in the same run, and skips an Implement item that would open a
 third. Fixing an existing PR and Plan items don't count (the
@@ -84,7 +85,11 @@ Five, with review and retro kept separate. Planning, standup and
 refinement happen **in a local agent session with the owner there**:
 `board/sync`, `/dispatch` and board edits need their logged-in `gh`. Other
 contexts (cloud sessions, other tools) can still use the sizing rules, the
-review limit and the Agent stages.
+review limit and the Agent stages. In a **client repo** the agents run the
+standup and the review, on a schedule if you like, and you come to planning:
+[client.md](client.md) and the [sprint skill](../skills/sprint/SKILL.md).
+Either way, show the work: a review leads with what can be run or looked at
+([protocol.md](protocol.md#demos-not-memos)).
 
 1. **Sprint planning** (Backlog and Sprint board views). Choose what goes in
    this sprint and later ones; on each, set Sprint, Agent (Plan, or
@@ -105,8 +110,9 @@ work over and keeps the calendar going whenever it runs.
 
 ## Away for a week
 
-The sync and `/dispatch` run only when someone starts them. On every run
-that does happen while the owner is away:
+The sync and `/dispatch` run only when someone starts them (or a schedule
+does, for a client repo). On every run that does happen while the owner is
+away:
 
 - nothing starts that wasn't planned into the current sprint;
 - unfinished work rolls forward and Carried goes up;

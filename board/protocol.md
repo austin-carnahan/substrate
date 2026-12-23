@@ -1,6 +1,6 @@
 # Writing on an issue: the agent protocol
 
-Last checked: 2026-12-13. How agents write plans, reviews and comments, and
+Last checked: 2026-12-22. How agents write plans, reviews and comments, and
 how much. Roles and markers: [roles.md](roles.md). Depth and word ceilings
 per issue: [policy.toml](policy.toml), through `board/run-spec`; the
 dispatcher puts them in each brief.
@@ -79,13 +79,34 @@ owner/repo#<PR>` names a PR that has no board issue.
   run skips it and says "push it".
 - **The fix is not reviewed in the same run.** Its commit is a new head; the
   next Implement run reviews the whole PR at that head, with its own single
-  fix.
+  fix. **In a client repo the loop continues in the same run** instead: each
+  fix's new head gets a fresh reviewer, up to the rules' `fix_rounds` fixes,
+  stopping at the first approval and always ending on a review
+  ([client.md](client.md)). One review per head still holds.
+
+## Demos, not memos
+
+Show the work wherever it can be shown; a description is the fallback.
+
+- **A PR description has a "How to see it" section:** the command that runs
+  it, a screenshot or recording, or the build to open. When there is
+  honestly nothing to look at (a refactor, a build script), say "Nothing to
+  show" and give the test output instead. The reviewer tries it where cheap.
+- **A plan can be a mock-up or a sketch** when the question is how something
+  should look or behave: link or attach it and keep the words short.
+- **A sprint review leads with what can be run or looked at**, then lists.
+- How to build, run and show a project is that repo's own knowledge: its
+  AGENTS.md says, and agents follow it rather than inventing a way.
+- Images: `gh issue comment --attach` and `gh pr comment --attach` upload a
+  file with a person's login but are refused for a bot App's token. In
+  `push` repos, describe how to reproduce the view instead.
 
 ## Word budgets
 
 The policy gives each issue a depth (Brief, Normal, Detailed, Research) and
 a word ceiling per artifact: plan, review, research comment, PR
-description, dispatcher comment, checker answer.
+description, dispatcher comment, checker answer, manager decision, and the
+manager's sprint reports.
 
 - **They are ceilings to aim under, never quotas.** There is no floor: a
   small hard problem can get a short write-up, and a sound plan one line.
@@ -108,7 +129,8 @@ it by the **actual author**, never by a marker alone:
   author is the owner.
 
 Any other `<!-- agent:… -->` comment is an agent's, never feedback, whoever
-posted it. Where the login comes from matters: `gh issue view --json
+posted it: a manager's decision included, which reaches the agent it was for
+through the dispatcher. Where the login comes from matters: `gh issue view --json
 comments` gives `author.login`, where the bot is its slug (`your-bots`);
 `gh api` gives `user.login`, where it's `your-bots[bot]`.
 

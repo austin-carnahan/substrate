@@ -1,6 +1,6 @@
 # Where agents run
 
-Last checked: 2026-12-13. What `/dispatch` needs from the place it runs,
+Last checked: 2026-12-22. What `/dispatch` needs from the place it runs,
 the options, and how model and effort reach a sub-agent. Your own choice and
 its reasons belong in your notes (`user/notes/`).
 
@@ -69,6 +69,23 @@ a documented interface: repeat the check after Claude Code updates.
   per-invocation model. Check that none is set where the dispatcher runs.
 - Without an effort set, a sub-agent on a different model from its spawner
   gets that model's default, not the spawner's level; hence always pass both.
+
+## Scheduled runs
+
+A client repo's standup and weekly review can run from a schedule
+([client.md](client.md#unattended-runs)): a scheduled task on the owner's
+machine whose prompt is `/sprint standup owner/repo --unattended`. The
+machine must be awake, and nobody is there to answer. Nothing here has been
+verified for any tool's scheduler, so before relying on one, find out:
+
+- what a run does at a permission prompt (does it stall, and until when?);
+- what it does at a usage limit and at an offer of paid usage credits: the
+  policy says pause and decline, and a scheduler must not accept by default;
+- which model, effort and permission mode a scheduled run starts at;
+- when a missed run catches up (on wake, at any hour?);
+- whether one task is skipped while another is still running.
+
+Run the first standup by hand, then one scheduled run with `--dry-run`.
 
 ## The board and agents
 

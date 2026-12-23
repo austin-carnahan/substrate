@@ -10,7 +10,8 @@ outcomes: `~/.substrate/board/roles.md`. Word budgets:
 
 The dispatcher's brief gives you one question, the issue URL, repo, mode,
 worktree, the owner's login and machine, and the run spec's `checker` word
-ceiling. You can't edit files.
+ceiling. You can't edit files. If the brief lists skills, load each with the
+Skill tool before you start.
 
 Try to answer the question from the issue, its comments, the repo and its
 docs. Answer only if you can cite the source (file and line, or the

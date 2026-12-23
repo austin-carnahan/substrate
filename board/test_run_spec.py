@@ -30,18 +30,18 @@ _spec = importlib.util.spec_from_loader("run_spec", _loader)
 run_spec = importlib.util.module_from_spec(_spec)
 _loader.exec_module(run_spec)
 
-ROLES = ["planner", "reviewer", "coder", "checker"]
+ROLES = ["planner", "reviewer", "coder", "checker", "manager"]
 DIFFICULTIES = ["Routine", "Standard", "Hard", "Moonshot"]
 SCOPES = ["XS", "S", "M", "L"]
 
 # The ladder and the matrix, as decided 2026-12-11.
 LADDER = {1: ("sonnet", "medium"), 2: ("sonnet", "high"), 3: ("opus", "high"),
           4: ("opus", "xhigh"), 5: ("fable", "high"), 6: ("fable", "xhigh")}
-MATRIX = {  # Difficulty -> planner, reviewer, coder, checker
-    "Routine": (1, 1, 1, 1),
-    "Standard": (2, 2, 2, 1),
-    "Hard": (3, 3, 3, 1),
-    "Moonshot": (5, 5, 4, 1),
+MATRIX = {  # Difficulty -> planner, reviewer, coder, checker, manager
+    "Routine": (1, 1, 1, 1, 2),
+    "Standard": (2, 2, 2, 1, 3),
+    "Hard": (3, 3, 3, 1, 3),
+    "Moonshot": (5, 5, 4, 1, 3),
 }
 DEPTH = {  # Difficulty -> XS, S, M, L
     "Routine": ("Brief", "Brief", "Normal", "Normal"),
@@ -49,13 +49,13 @@ DEPTH = {  # Difficulty -> XS, S, M, L
     "Hard": ("Normal", "Normal", "Detailed", "Detailed"),
     "Moonshot": ("Detailed", "Research", "Research", "Research"),
 }
-WORDS = {  # plan, review, research, pr, dispatcher, checker
-    "Brief": (400, 200, 200, 200, 80, 100),
-    "Normal": (800, 400, 400, 400, 120, 150),
-    "Detailed": (1500, 700, 800, 600, 150, 150),
-    "Research": (2500, 1000, 2500, 800, 200, 200),
+WORDS = {  # plan, review, research, pr, dispatcher, checker, manager, report
+    "Brief": (400, 200, 200, 200, 80, 100, 100, 300),
+    "Normal": (800, 400, 400, 400, 120, 150, 150, 500),
+    "Detailed": (1500, 700, 800, 600, 150, 150, 200, 700),
+    "Research": (2500, 1000, 2500, 800, 200, 200, 250, 900),
 }
-ARTIFACTS = ["plan", "review", "research", "pr", "dispatcher", "checker"]
+ARTIFACTS = ["plan", "review", "research", "pr", "dispatcher", "checker", "manager", "report"]
 
 
 def run(*argv):
@@ -77,7 +77,7 @@ def spec(*argv):
 
 
 class AllCombinations(unittest.TestCase):
-    def test_64(self):
+    def test_80(self):
         seen = 0
         for r, role in enumerate(ROLES):
             for d in DIFFICULTIES:
@@ -94,10 +94,11 @@ class AllCombinations(unittest.TestCase):
                             "model": LADDER[tier][0], "effort": LADDER[tier][1],
                             "depth": depth, "decompose": scope == "L",
                             "max_words": dict(zip(ARTIFACTS, WORDS[depth])),
-                            "policy_version": 3,
+                            "skills": [],
+                            "policy_version": 4,
                         })
                         seen += 1
-        self.assertEqual(seen, 64)
+        self.assertEqual(seen, 80)
 
     def test_dispatcher_is_tier_1(self):
         for d in DIFFICULTIES:
@@ -179,7 +180,14 @@ class Invalid(unittest.TestCase):
             "missing cell": good.replace('L = "Research" }', '}', 1),
             "zero words": good.replace("plan = 400", "plan = 0", 1),
             "bad effort": good.replace('effort = "medium"', 'effort = "extreme"', 1),
-            "string version": good.replace("version = 3", 'version = "3"', 1),
+            "string version": good.replace("version = 4", 'version = "4"', 1),
+            "skills not a list": good.replace("skills = []", 'skills = "simplify"', 1),
+            "unknown approves": good.replace('approves = ["Routine", "Standard"]',
+                                             'approves = ["Easy"]', 1),
+            "negative fix rounds": good.replace("fix_rounds = 2", "fix_rounds = -1", 1),
+            "no review limit": good.replace("review_limit = 2\n", "", 1),
+            "bad added scope": good.replace('added_max_scope = "M"', 'added_max_scope = "XXL"', 1),
+            "no max tier": good.replace("max_tier = 4", 'max_tier = "four"', 1),
         }
         with tempfile.TemporaryDirectory() as tmp:
             for name, text in bad.items():
@@ -299,12 +307,87 @@ class PolicyInvariants(unittest.TestCase):
     def test_usage_limit_pauses(self):
         self.assertEqual(self.policy["usage_limit"]["action"], "pause")
         self.assertIs(self.policy["usage_limit"]["accept_usage_credits"], False)
-        self.assertIs(self.policy["escalation"]["enforced"], False)
+
+    def test_escalation_never_reaches_fable(self):
+        tiers = self.policy["executors"]["claude"]["tiers"]
+        top = self.policy["escalation"]["max_tier"]
+        for n, t in tiers.items():
+            if int(n) <= top:
+                self.assertNotEqual(t["model"], "fable", n)
+
+    def test_client_rules_as_decided(self):
+        """Decided 2026-12-22; the lead-mode limit stays 2."""
+        self.assertEqual(self.policy["preflight"]["review_limit"], 2)
+        self.assertEqual(self.policy["client"], {
+            "approves": ["Routine", "Standard"], "fix_rounds": 2, "review_limit": 4,
+            "blocked_retries": 1, "passes": 2, "added_per_sprint": 2, "added_max_scope": "M"})
+        for role in ROLES:
+            self.assertEqual(self.policy["roles"][role]["skills"], [], role)
 
 
-DEFINITIONS = ["substrate-planner", "substrate-reviewer", "substrate-coder", "substrate-checker"]
+class Escalate(unittest.TestCase):
+    def test_one_tier_up(self):
+        got = spec("--role", "coder", "--difficulty", "Standard", "--escalate")
+        self.assertEqual((got["tier"], got["model"], got["effort"]), (3, "opus", "high"))
+        self.assertEqual(got["override"], {"tier": 3, "from_tier": 2,
+                                           "reason": "escalation_requested (policy)"})
+        self.assertEqual(spec("--role", "planner", "--difficulty", "Hard", "--escalate")["tier"], 4)
+
+    def test_past_the_limit_needs_the_owner(self):
+        for role, d in (("coder", "Moonshot"), ("planner", "Moonshot"), ("reviewer", "Moonshot")):
+            code, out, err = run("--role", role, "--difficulty", d, "--escalate")
+            self.assertEqual((code, out), (3, ""), role)
+            self.assertIn("owner", err)
+
+    def test_not_with_tier_or_for_the_dispatcher(self):
+        for args in (["--role", "coder", "--escalate", "--tier", "3", "--reason", "x"],
+                     ["--role", "dispatcher", "--escalate"]):
+            code, out, err = run(*args)
+            self.assertEqual((code, out), (2, ""), args)
+
+
+class RepoRules(unittest.TestCase):
+    """--repo, with a board.toml in a temporary user folder."""
+    SETTINGS = ('[repos]\n"octo/game" = "push"\n"octo/lib" = "push"\n"octo/notes" = "local"\n'
+                '[clients]\n"octo/game" = 7\n'
+                '[bot]\nslug = "octo-bots"\napp_id = 1\nuser_id = 2\nkeychain_service = "k"\n')
+
+    def rules(self, repo, extra="", code=0):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "board.toml"), "w", encoding="utf-8") as f:
+                f.write(self.SETTINGS + extra)
+            out = subprocess.run([sys.executable, "-I", PATH, "--role", "dispatcher", "--repo", repo],
+                                 capture_output=True, text=True,
+                                 env=dict(os.environ, SUBSTRATE_USER=tmp))
+        self.assertEqual(out.returncode, code, out.stderr)
+        return json.loads(out.stdout)["rules"] if code == 0 else out.stderr
+
+    def test_client_repo(self):
+        self.assertEqual(self.rules("octo/game"), {
+            "client": True, "mode": "push", "brief": 7, "review_limit": 4, "fix_rounds": 2,
+            "approves": ["Routine", "Standard"], "blocked_retries": 1, "passes": 2,
+            "added_per_sprint": 2, "added_max_scope": "M", "escalation_max_tier": 4})
+
+    def test_lead_repo(self):
+        self.assertEqual(self.rules("octo/lib"),
+                         {"client": False, "mode": "push", "review_limit": 2})
+        self.assertEqual(self.rules("octo/notes")["mode"], "local")
+
+    def test_user_overrides(self):
+        got = self.rules("octo/game", "[policy.client]\nreview_limit = 6\nfix_rounds = 1\n")
+        self.assertEqual((got["review_limit"], got["fix_rounds"]), (6, 1))
+        self.assertEqual(self.rules("octo/lib", "[policy.preflight]\nreview_limit = 3\n")
+                         ["review_limit"], 3)
+
+    def test_unknown_repo(self):
+        self.assertIn("[repos]", self.rules("octo/elsewhere", code=2))
+
+
+DEFINITIONS = ["substrate-planner", "substrate-reviewer", "substrate-coder", "substrate-checker",
+               "substrate-manager"]
 # Files that link to the policy and must not restate its routing.
-NO_ROUTING = ["roles.md", "protocol.md", "../skills/dispatch/SKILL.md", "README.md",
+NO_ROUTING = ["roles.md", "protocol.md", "client.md", "../skills/dispatch/SKILL.md",
+              "../skills/sprint/SKILL.md", "../skills/board/SKILL.md", "README.md",
               "sprints.md"] + ["agents/%s.md" % d for d in DEFINITIONS]
 MODEL_EFFORT = re.compile(r"\b(sonnet|opus|fable|haiku)\b\s*[/,]\s*(low|medium|high|xhigh|max)\b",
                           re.I)
@@ -330,9 +413,10 @@ class Definitions(unittest.TestCase):
                 self.assertTrue(fm["description"].strip())
                 self.assertNotIn("model", fm)  # the dispatcher passes them per spawn
                 self.assertNotIn("effort", fm)
-        checker = frontmatter(os.path.join(HERE, "agents", "substrate-checker.md"))
-        self.assertEqual({t.strip() for t in checker["disallowedTools"].split(",")},
-                         {"Edit", "Write", "NotebookEdit"})
+        for name in ("substrate-checker", "substrate-manager"):  # they never write the repo
+            fm = frontmatter(os.path.join(HERE, "agents", name + ".md"))
+            self.assertEqual({t.strip() for t in fm["disallowedTools"].split(",")},
+                             {"Edit", "Write", "NotebookEdit"}, name)
 
     def test_routing_not_copied(self):
         for rel in NO_ROUTING:
@@ -367,6 +451,16 @@ class Script(unittest.TestCase):
             out = subprocess.run(args, capture_output=True, text=True, env=env)
             self.assertEqual(out.returncode, 1)
             self.assertIn("no such tier", out.stderr)
+
+    def test_skills_come_from_the_user(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "board.toml"), "w", encoding="utf-8") as f:
+                f.write('[policy.roles.coder]\nskills = ["simplify", "my-rules"]\n')
+            env = dict(os.environ, SUBSTRATE_USER=tmp)
+            for role, want in (("coder", ["simplify", "my-rules"]), ("reviewer", [])):
+                out = subprocess.run([sys.executable, "-I", PATH, "--role", role],
+                                     capture_output=True, text=True, env=env)
+                self.assertEqual(json.loads(out.stdout)["skills"], want, out.stderr)
 
 
 if __name__ == "__main__":

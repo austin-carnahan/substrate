@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""One dispatcher at a time.
+
+    board/lock take [note]   exit 0: the lock is yours; exit 1: another run
+                             holds it (it says which, and since when)
+    board/lock release       give it back; exit 0 whether or not it was held
+    board/lock status        exit 0 and "free", or exit 1 and who holds it
+
+/dispatch takes the lock before it changes anything and releases it with its
+report, so a scheduled run and one started by hand can't work the same issues
+and worktrees at once. The lock is a folder, <paths.worktrees>/.dispatch-lock,
+holding who took it and when.
+
+No process holds it, so a run that dies leaves it behind. A lock older than
+the policy's preflight.lock_stale_hours is taken over by the next run; to
+clear one sooner, run `board/lock release` yourself.
+
+Stdlib only. Offline tests: python3 -I board/test_lock.py
+"""
+import json
+import os
+import shutil
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import config  # noqa: E402  (the settings loader, beside this script)
+
+NAME = ".dispatch-lock"
+
+
+def read(lock):
+    """Who holds the lock: {taken, note, machine}, or None if it's free."""
+    if not os.path.isdir(lock):
+        return None
+    try:
+        with open(os.path.join(lock, "info.json"), encoding="utf-8") as f:
+            info = json.load(f)
+        float(info["taken"])
+        return info
+    except (OSError, ValueError, KeyError, TypeError):
+        # Taken but never filled in (a run died between the two steps).
+        return {"taken": os.path.getmtime(lock), "note": "", "machine": ""}
+
+
+def describe(info, now):
+    hours = (now - float(info["taken"])) / 3600
+    age = "%d min" % (hours * 60) if hours < 1 else "%.1f hours" % hours
+    return "held for %s%s%s" % (age, " by " + info["note"] if info.get("note") else "",
+                                " on " + info["machine"] if info.get("machine") else "")
+
+
+def write(lock, note, machine, now):
+    with open(os.path.join(lock, "info.json"), "w", encoding="utf-8") as f:
+        json.dump({"taken": now, "note": note, "machine": machine}, f)
+
+
+def take(lock, note, machine, stale_hours, now=None):
+    """(exit code, message)."""
+    now = time.time() if now is None else now
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+    try:
+        os.mkdir(lock)  # atomic: only one run can create it
+    except FileExistsError:
+        info = read(lock)
+        if info and now - float(info["taken"]) < stale_hours * 3600:
+            return 1, "lock: %s. Another dispatcher is running; start nothing." % describe(info, now)
+        write(lock, note, machine, now)
+        return 0, ("lock: taken over from a run that never released it (%s; stale after %s "
+                   "hours). Check its issues for work left In progress."
+                   % (describe(info, now) if info else "no details", stale_hours))
+    write(lock, note, machine, now)
+    return 0, "lock: taken"
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
+    if not args or args[0] not in ("take", "release", "status") or (
+            args[0] != "take" and len(args) > 1):
+        print("usage: board/lock take [note] | release | status", file=sys.stderr)
+        return 2
+    try:
+        cfg = config.load()
+        stale = config.policy(cfg=cfg).get("preflight", {}).get("lock_stale_hours")
+        if not isinstance(stale, (int, float)) or isinstance(stale, bool) or stale <= 0:
+            raise config.ConfigError("the policy's preflight.lock_stale_hours must be a "
+                                     "number above 0, not %r" % (stale,))
+    except config.ConfigError as e:
+        print("lock: %s" % e, file=sys.stderr)
+        return 2
+    lock = os.path.join(cfg["paths"]["worktrees"], NAME)
+    if args[0] == "take":
+        code, message = take(lock, " ".join(args[1:]), cfg["owner"]["machine"], stale)
+        print(message)
+        return code
+    if args[0] == "release":
+        shutil.rmtree(lock, ignore_errors=True)
+        print("lock: released")
+        return 0
+    info = read(lock)
+    print("lock: " + (describe(info, time.time()) if info else "free"))
+    return 1 if info else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -10,7 +10,9 @@ living issue, plan versions, word budgets, whose comment is feedback):
 
 The dispatcher's brief gives you the issue URL, repo, mode, a worktree at the
 default branch, the owner's login and machine, and the run spec: depth and word ceilings. The ceilings are
-there to aim under, not to fill.
+there to aim under, not to fill. If the brief lists skills, load each with
+the Skill tool before you start; if one isn't available, say so in your
+return and carry on.
 
 1. Read the repo's AGENTS.md/CLAUDE.md, the issue body, and its comments
    since the latest dispatcher comment.
