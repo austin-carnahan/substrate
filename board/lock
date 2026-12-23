@@ -1,24 +1,30 @@
 #!/usr/bin/env python3
 """One dispatcher at a time.
 
-    board/lock take [note]   exit 0: the lock is yours; exit 1: another run
-                             holds it (it says which, and since when)
-    board/lock release       give it back; exit 0 whether or not it was held
-    board/lock status        exit 0 and "free", or exit 1 and who holds it
+    board/lock take [note]      exit 0: the lock is yours, and it prints the
+                                token that releases it; exit 1: another run
+                                holds it (it says which, and since when)
+    board/lock release <token>  give back the lock you took; exit 1 and
+                                nothing changed if the token isn't the holder's
+    board/lock release --force  clear it whoever holds it: for a person,
+                                never for a run
+    board/lock status           exit 0 and "free", or exit 1 and who holds it
 
 /dispatch takes the lock before it changes anything and releases it with its
 report, so a scheduled run and one started by hand can't work the same issues
 and worktrees at once. The lock is a folder, <paths.worktrees>/.dispatch-lock,
-holding who took it and when.
+holding who took it and when. Only the run that took it can release it: a run
+that was refused, or a dry run, holds no token.
 
 No process holds it, so a run that dies leaves it behind. A lock older than
 the policy's preflight.lock_stale_hours is taken over by the next run; to
-clear one sooner, run `board/lock release` yourself.
+clear one sooner, run `board/lock release --force` yourself.
 
 Stdlib only. Offline tests: python3 -I board/test_lock.py
 """
 import json
 import os
+import secrets
 import shutil
 import sys
 import time
@@ -52,8 +58,22 @@ def describe(info, now):
 
 
 def write(lock, note, machine, now):
+    token = secrets.token_hex(4)
     with open(os.path.join(lock, "info.json"), "w", encoding="utf-8") as f:
-        json.dump({"taken": now, "note": note, "machine": machine}, f)
+        json.dump({"taken": now, "note": note, "machine": machine, "token": token}, f)
+    return token
+
+
+def release(lock, token, force=False):
+    """(exit code, message). Only the holder's token, or --force, removes it."""
+    info = read(lock)
+    if info is None:
+        return 0, "lock: free already"
+    if not force and (not token or token != info.get("token")):
+        return 1, ("lock: not released; that isn't the token of the run holding it (%s). "
+                   "Leave it alone." % describe(info, time.time()))
+    shutil.rmtree(lock, ignore_errors=True)
+    return 0, "lock: released"
 
 
 def take(lock, note, machine, stale_hours, now=None):
@@ -66,12 +86,11 @@ def take(lock, note, machine, stale_hours, now=None):
         info = read(lock)
         if info and now - float(info["taken"]) < stale_hours * 3600:
             return 1, "lock: %s. Another dispatcher is running; start nothing." % describe(info, now)
-        write(lock, note, machine, now)
-        return 0, ("lock: taken over from a run that never released it (%s; stale after %s "
-                   "hours). Check its issues for work left In progress."
-                   % (describe(info, now) if info else "no details", stale_hours))
-    write(lock, note, machine, now)
-    return 0, "lock: taken"
+        token = write(lock, note, machine, now)
+        return 0, ("lock: taken, token %s. Taken over from a run that never released it "
+                   "(%s; stale after %s hours): check its issues for work left In progress."
+                   % (token, describe(info, now) if info else "no details", stale_hours))
+    return 0, "lock: taken, token %s" % write(lock, note, machine, now)
 
 
 def main(argv=None):
@@ -80,8 +99,9 @@ def main(argv=None):
         print(__doc__)
         return 0
     if not args or args[0] not in ("take", "release", "status") or (
-            args[0] != "take" and len(args) > 1):
-        print("usage: board/lock take [note] | release | status", file=sys.stderr)
+            args[0] == "status" and len(args) > 1) or (args[0] == "release" and len(args) != 2):
+        print("usage: board/lock take [note] | release <token> | release --force | status",
+              file=sys.stderr)
         return 2
     try:
         cfg = config.load()
@@ -98,9 +118,9 @@ def main(argv=None):
         print(message)
         return code
     if args[0] == "release":
-        shutil.rmtree(lock, ignore_errors=True)
-        print("lock: released")
-        return 0
+        code, message = release(lock, args[1], force=args[1] == "--force")
+        print(message)
+        return code
     info = read(lock)
     print("lock: " + (describe(info, time.time()) if info else "free"))
     return 1 if info else 0

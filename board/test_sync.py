@@ -277,6 +277,14 @@ class Arguments(unittest.TestCase):
                     ["--repo", "a/b", "--repo", "c/d"], ["o/r"]):
             self.assertIsNone(sync.parse_args(bad), bad)
 
+    def test_repo_names_ignore_case(self):
+        """A [repos] key spelled differently from GitHub's name is the same repo."""
+        self.assertEqual(sync.find_repo(["Octo/Game", "octo/lib"], "octo/game"), "Octo/Game")
+        self.assertIsNone(sync.find_repo(["Octo/Game"], "octo/other"))
+        item = {"repository": {"nameWithOwner": "octo/game"}}
+        self.assertTrue(sync.in_repo(item, "Octo/Game"))
+        self.assertFalse(sync.in_repo(item, "octo/lib"))
+
     def test_only_a_repo_on_the_board(self):
         out = self.run_script("sync", "--dry-run", "--repo", "octo/elsewhere")
         self.assertEqual(out.returncode, 1)

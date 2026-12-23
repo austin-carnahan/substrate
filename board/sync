@@ -329,6 +329,18 @@ def foreign_bot(author, bot_slug):
     return not bot_slug or login.lower() != bot_slug.lower()
 
 
+def find_repo(repos, name):
+    """The [repos] key that names this repo: GitHub ignores case, so we do too."""
+    for repo in repos:
+        if repo.lower() == name.lower():
+            return repo
+    return None
+
+
+def in_repo(issue, repo):
+    return issue["repository"]["nameWithOwner"].lower() == repo.lower()
+
+
 def parse_args(args):
     """(dry, repo), or None for anything this script doesn't know."""
     dry, repo, rest = False, None, list(args)
@@ -365,8 +377,12 @@ def main():
         return
     try:
         cfg = config.load()
-        if only is not None and only not in cfg["repos"]:
-            raise config.ConfigError("%s isn't in [repos] in your board.toml" % only)
+        if only is not None:
+            # Spelled as in [repos]; a different case must still match the
+            # board's items, or every issue would look new and lose its Status.
+            named, only = only, find_repo(cfg["repos"], only)
+            if only is None:
+                raise config.ConfigError("%s isn't in [repos] in your board.toml" % named)
         BOARD = config.board(cfg)
     except config.ConfigError as e:
         sys.exit("sync: %s" % e)
@@ -383,8 +399,7 @@ def main():
     else:
         print("  No Sprint iteration field: not scheduling sprints.")
 
-    issues = {i["id"]: i for i in board_items(board["id"])
-              if not only or i["repository"]["nameWithOwner"] == only}
+    issues = {i["id"]: i for i in board_items(board["id"]) if not only or in_repo(i, only)}
     for repo in [only] if only else repos:
         for issue in open_issues(repo):
             logins = [a["login"] for a in issue["assignees"]["nodes"]]
@@ -405,7 +420,8 @@ def main():
                 set_status(board, mine["id"], "Done", ref + " closed")
             continue
         logins = [a["login"] for a in issue["assignees"]["nodes"]]
-        if issue["repository"]["nameWithOwner"] not in repos or (logins and me not in logins):
+        if (not find_repo(repos, issue["repository"]["nameWithOwner"])
+                or (logins and me not in logins)):
             stale.append("%s (%s)" % (ref, ", ".join(logins) or "repo not active"))
         match_status(board, teams, issue, ref)
 

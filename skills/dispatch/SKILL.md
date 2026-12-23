@@ -48,9 +48,10 @@ settings) rules replace some moves to Assess: `board/client.md`, applied in §5.
    fails, stop and report its message. `--unattended` without a `--repo`
    that is in `clients`: stop.
 1. `~/.substrate/board/lock take "<what you're running>"` (not for
-   `--dry-run`). Exit 1: another dispatcher is running; stop and report its
-   message. Then `~/.substrate/board/sync` (with `--repo <repo>` when given).
-   Report what it changed.
+   `--dry-run`, and not when the sprint skill started you and says it holds
+   the lock). Keep the token it prints. Exit 1: another dispatcher is
+   running; stop and report its message. Then `~/.substrate/board/sync`
+   (with `--repo <repo>` when given). Report what it changed.
 2. **Merged agent PRs:** in each `push` repo, find PRs merged since the last
    run whose description has unticked items under **Merge-time steps**
    (`gh pr list -R <repo> --state merged --search '"Merge-time steps" in:body' --json number,body`).
@@ -185,7 +186,9 @@ A short summary for the owner: what the sync changed; low disk; the
 `board/leftovers` output (report-only); merge-time steps done; per issue,
 the stage, outcome and links; what was skipped and why (Blocked items by
 name; items outside the sprint only as a count); what's waiting on them
-(Agent = Assess). Then `~/.substrate/board/lock release`, whatever happened.
+(Agent = Assess). If you took the lock, `~/.substrate/board/lock release
+<token>`, whatever happened since; a run that was refused it, or a dry run,
+releases nothing. Never `--force`.
 
 ## Never
 

@@ -160,12 +160,16 @@ def pick(value, allowed, default, field, defaults_applied):
 
 def rules(policy, cfg, repo):
     """What the dispatcher needs to know about one repo (--repo)."""
-    if repo not in cfg["repos"]:
+    def key(table):  # GitHub ignores case in repo names, so this does too
+        return next((k for k in table if k.lower() == repo.lower()), None)
+
+    if key(cfg["repos"]) is None:
         raise UsageError("%s isn't in [repos] in your board.toml" % repo)
-    out = {"client": repo in cfg["clients"], "mode": cfg["repos"][repo],
+    client = key(cfg["clients"])
+    out = {"client": client is not None, "mode": cfg["repos"][key(cfg["repos"])],
            "review_limit": policy["preflight"]["review_limit"]}
     if out["client"]:
-        out.update(policy["client"], brief=cfg["clients"][repo],
+        out.update(policy["client"], brief=cfg["clients"][client],
                    escalation_max_tier=policy["escalation"]["max_tier"])
     return out
 

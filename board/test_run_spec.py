@@ -379,6 +379,10 @@ class RepoRules(unittest.TestCase):
         self.assertEqual(self.rules("octo/lib", "[policy.preflight]\nreview_limit = 3\n")
                          ["review_limit"], 3)
 
+    def test_repo_names_ignore_case(self):
+        self.assertEqual(self.rules("Octo/Game")["brief"], 7)
+        self.assertFalse(self.rules("OCTO/lib")["client"])
+
     def test_unknown_repo(self):
         self.assertIn("[repos]", self.rules("octo/elsewhere", code=2))
 

@@ -52,6 +52,8 @@ commit: `user/` is private and outside git.
   the folder exists. Read `board/roles.md` ("Skills") to the owner first.
 - **A limit** (review limit, fix rounds, free disk, tiers): the same key
   under `[policy.…]`; `board/run-spec` shows the effect.
+- **A lock left behind** by a run that died: `board/lock status`, then, on
+  the owner's say-so, `board/lock release --force`.
 
 ### Make a repo a client
 

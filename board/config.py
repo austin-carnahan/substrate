@@ -175,7 +175,8 @@ def check(cfg, path):
         need(mode in MODES, "repos: %s is %r; it must be one of: %s"
              % (repo, mode, ", ".join(MODES)))
     for repo, brief in cfg["clients"].items():
-        need(repo in cfg["repos"], "clients: %s isn't in [repos]" % repo)
+        need(repo in cfg["repos"], "clients: %s isn't in [repos] (spell it the same way "
+             "in both)" % repo)
         need(cfg["repos"][repo] == "push", "clients: %s must be in push mode (in local "
              "mode every PR waits for you to push it)" % repo)
         need(number(brief) and brief > 0, "clients: %s needs the number of its brief "

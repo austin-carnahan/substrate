@@ -17,15 +17,15 @@ issue_pr = importlib.util.module_from_spec(_spec)
 _loader.exec_module(issue_pr)
 
 
-def pr(number, login, kind="User", fork=False, state="OPEN"):
+def pr(number, login, kind="User", fork=False, state="OPEN", repo="octo/game"):
     return {"number": number, "url": "https://example.test/pr/%d" % number, "state": state,
             "isCrossRepository": fork, "headRefName": "branch-%d" % number,
-            "headRefOid": "sha%d" % number,
+            "headRefOid": "sha%d" % number, "repository": {"nameWithOwner": repo},
             "author": None if login is None else {"__typename": kind, "login": login}}
 
 
 def choose(*prs):
-    return issue_pr.choose(list(prs), "octo", "octo-bots")
+    return issue_pr.choose(list(prs), "octo", "octo-bots", "Octo/Game")
 
 
 class Choose(unittest.TestCase):
@@ -48,6 +48,11 @@ class Choose(unittest.TestCase):
         self.assertIsNone(got["adopt"])
         self.assertIn("fork", got["skipped"][0]["why"])
 
+    def test_a_pr_in_another_repo_is_never_adopted_even_the_owners(self):
+        got = choose(pr(7, "octo", repo="octo/elsewhere"))
+        self.assertIsNone(got["adopt"])
+        self.assertIn("another repo (octo/elsewhere)", got["skipped"][0]["why"])
+
     def test_names_alone_dont_make_it_yours(self):
         # A person who took the bot's name, a bot that took the owner's, another bot.
         for other in (pr(7, "octo-bots"), pr(7, "octo", "Bot"), pr(7, "renovate", "Bot"),
@@ -64,7 +69,7 @@ class Choose(unittest.TestCase):
         self.assertIn("second PR", got["skipped"][1]["why"])
 
     def test_without_a_bot(self):
-        got = issue_pr.choose([pr(3, "octo"), pr(4, "octo-bots", "Bot")], "octo", "")
+        got = issue_pr.choose([pr(3, "octo"), pr(4, "octo-bots", "Bot")], "octo", "", "octo/game")
         self.assertEqual(got["adopt"]["number"], 3)
         self.assertEqual([s["number"] for s in got["skipped"]], [4])
 
