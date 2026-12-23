@@ -233,6 +233,19 @@ class MatchStatus(unittest.TestCase):
         self.assertEqual(self.run_match(None), [("Dash", "item1", "Backlog")])
 
 
+class BotIssues(unittest.TestCase):
+    """Other bots' issues stay off the board; the owner's own bot's don't."""
+
+    def test_foreign_bot(self):
+        bot = lambda login: {"__typename": "Bot", "login": login}
+        self.assertFalse(sync.foreign_bot({"__typename": "User", "login": "octo"}, "octo-bots"))
+        self.assertFalse(sync.foreign_bot(None, "octo-bots"))  # a deleted account
+        self.assertTrue(sync.foreign_bot(bot("renovate"), "octo-bots"))
+        self.assertTrue(sync.foreign_bot(bot("renovate"), ""))  # no bot of your own
+        for login in ("octo-bots", "Octo-Bots", "octo-bots[bot]", "app/octo-bots"):
+            self.assertFalse(sync.foreign_bot(bot(login), "octo-bots"), login)
+
+
 class Arguments(unittest.TestCase):
     """A mistyped flag must never fall through to a live run."""
 
@@ -245,8 +258,22 @@ class Arguments(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(PATH), name),
                                *args], capture_output=True, text=True, env=env)
 
+    def test_parse_args(self):
+        self.assertEqual(sync.parse_args([]), (False, None))
+        self.assertEqual(sync.parse_args(["--dry-run"]), (True, None))
+        self.assertEqual(sync.parse_args(["--repo", "o/r"]), (False, "o/r"))
+        self.assertEqual(sync.parse_args(["--repo", "o/r", "--dry-run"]), (True, "o/r"))
+        for bad in (["--repo"], ["--repo", "--dry-run"], ["--dry-run", "--dry-run"],
+                    ["--repo", "a/b", "--repo", "c/d"], ["o/r"]):
+            self.assertIsNone(sync.parse_args(bad), bad)
+
+    def test_only_a_repo_on_the_board(self):
+        out = self.run_script("sync", "--dry-run", "--repo", "octo/elsewhere")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("[repos]", out.stderr)
+
     def test_sync_rejects_unknown_arguments(self):
-        for args in (["--dryrun"], ["-n"], ["--dry-run", "extra"]):
+        for args in (["--dryrun"], ["-n"], ["--dry-run", "extra"], ["--repo"]):
             out = self.run_script("sync", *args)
             self.assertNotEqual(out.returncode, 0, args)
             self.assertIn("usage", out.stderr)
