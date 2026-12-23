@@ -45,6 +45,24 @@ class Take(unittest.TestCase):
         self.assertIn("Taken over", message)
         self.assertEqual(lock.read(self.path)["note"], "manual")
 
+    def test_two_runs_taking_over_at_once(self):
+        # The other run writes its own details just after ours: ours must lose.
+        self.take(1000)
+        write = lock.write
+
+        def raced(path, note, machine, now):
+            write(path, note, machine, now)
+            write(path, "the other run", machine, now)
+            return "not-the-token-on-disk"
+        lock.write = raced
+        try:
+            code, message = self.take(1000 + 7 * HOUR, note="manual")
+        finally:
+            lock.write = write
+        self.assertEqual(code, 1)
+        self.assertIn("another run took it over", message)
+        self.assertEqual(lock.read(self.path)["note"], "the other run")
+
     def test_only_the_holder_releases(self):
         self.take(1000)
         token = lock.read(self.path)["token"]

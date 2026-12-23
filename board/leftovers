@@ -97,8 +97,10 @@ def worktrees(clone):
 
 
 def pr_done(clone, branch):
+    # A fork's PR can use the same branch name: only the repo's own PRs count.
     states = run("gh", "pr", "list", "--head", branch, "--state", "all",
-                 "--json", "state", "--jq", ".[].state", cwd=clone).split()
+                 "--json", "state,isCrossRepository",
+                 "--jq", ".[] | select(.isCrossRepository | not) | .state", cwd=clone).split()
     return bool(states) and "OPEN" not in states
 
 

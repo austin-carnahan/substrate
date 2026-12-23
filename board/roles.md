@@ -59,8 +59,8 @@ findings and the owner's new feedback, or nothing at all when there are none.
 
 **Checker** (`substrate-checker`, `<!-- agent:checker -->`). Tries to answer
 another agent's question before it reaches the owner, only with a cited source
-(file and line, or a comment link). Read-only: its definition has no Edit or
-Write tools.
+(file and line, or a comment the owner or the bot wrote). Read-only: its
+definition has no Edit or Write tools.
 - Writes: one comment on the issue with the question, answer and citation,
   only when it can cite one.
 - Outcomes: `complete` (answered), `needs_answer` (it can't; the question
@@ -127,7 +127,10 @@ in every session.
 
 All agents write under one identity (the bot App where a repo has one, the
 owner's `gh` login where it doesn't), so the marker says which one wrote
-what. Every comment (on an issue or a PR, reviews included) and issue-body
+what. It is a label for readers, not proof: anyone can type one, so agents
+read issues and PRs through `board/thread`, which goes by who GitHub says
+wrote each piece ([protocol.md](protocol.md#whose-text-counts)). Every
+comment (on an issue or a PR, reviews included) and issue-body
 section an agent writes starts with its hidden marker and ends with a
 visible line, `— <role> agent (Claude Code, <machine>)`; `<machine>` is
 `owner.machine` in the settings, and the dispatcher's brief gives it.

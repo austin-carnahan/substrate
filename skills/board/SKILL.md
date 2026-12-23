@@ -54,6 +54,10 @@ commit: `user/` is private and outside git.
   under `[policy.…]`; `board/run-spec` shows the effect.
 - **A lock left behind** by a run that died: `board/lock status`, then, on
   the owner's say-so, `board/lock release --force`.
+- **An issue agents won't work** because someone outside the repo's team
+  wrote its text last (`board/thread owner/name <n> --summary` shows
+  `trusted: false`): the owner reads it and edits it, which makes the text
+  theirs, or files their own; then sets Agent again.
 
 ### Make a repo a client
 

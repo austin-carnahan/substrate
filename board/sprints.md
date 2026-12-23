@@ -75,8 +75,8 @@ only thing that does; see [README.md](README.md) for the stages. Everything
 waiting on the owner is Agent Assess (the Waiting on me view).
 
 **Dependencies:** link them with GitHub's "blocked by". A blocked item still
-gets planned, but isn't implemented until its blocker closes; a plan can say
-what merges first. **Status Blocked** is for waiting on someone or something
+gets planned (in a client repo it waits), but isn't implemented until its
+blocker closes; a plan can say what merges first. **Status Blocked** is for waiting on someone or something
 else (a teammate, a vendor, access), set and cleared by hand.
 
 ## Meetings

@@ -81,7 +81,11 @@ never decisions, and nothing parses them.
 - **Every agent comment is marked** with its role, since all agents write
   under one identity: a hidden `<!-- agent:<role> -->` (e.g.
   `<!-- agent:coder -->`, `<!-- agent:checker -->`) and a visible signature
-  line naming the agent and where it runs. Commit messages and PR
+  line naming the agent and where it runs. The marker is a label, not
+  proof: anyone can type one, so agents read issues and PRs through
+  `board/thread`, which goes by who GitHub says wrote each piece and sets
+  aside an issue whose text an outsider wrote last, until you edit it
+  ([protocol.md](protocol.md#whose-text-counts)). Commit messages and PR
   descriptions carry no marker, signature or other agent line: they become
   the repo's history.
 
@@ -117,7 +121,9 @@ go through `board/as-bot owner/repo <command>`. Where agents run and why:
 [agent-runner.md](agent-runner.md). One dispatcher runs at a time
 (`board/lock`). It picks up an open PR for an issue only when the owner or
 the bot opened it from the repo itself (`board/issue-pr`); anyone else's PR
-stays hand-managed until the owner names it.
+stays hand-managed until the owner names it. Agents read an issue or a PR
+through `board/thread`, which sorts what the owner and the bot wrote from
+what anyone else did.
 
 ## Sync
 
