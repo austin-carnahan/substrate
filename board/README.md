@@ -1,6 +1,6 @@
 # The board
 
-Last checked: 2026-12-13. One planning board across all your projects, and
+Last checked: 2026-12-22. One planning board across all your projects, and
 an agent queue that works it. The board is a GitHub Project; which one is in
 your settings (`user/board.toml`, read through `board/config.py`).
 
@@ -32,7 +32,8 @@ Needs `gh` logged in with the `project` scope (`gh auth refresh -s project`).
 ## What's on it
 
 - Open issues in your `[repos]` that are assigned to you or unassigned.
-  Issues opened by bots (Renovate's Dependency Dashboard) are skipped.
+  Issues opened by bots (Renovate's Dependency Dashboard) are skipped,
+  except your own bot's.
 - To add or drop a repo, edit `[repos]` (or ask an agent to). Dropping a repo
   leaves its issues on the board; archive them there.
 
@@ -80,9 +81,19 @@ never decisions, and nothing parses them.
 - **Every agent comment is marked** with its role, since all agents write
   under one identity: a hidden `<!-- agent:<role> -->` (e.g.
   `<!-- agent:coder -->`, `<!-- agent:checker -->`) and a visible signature
-  line naming the agent and where it runs. Commit messages and PR
+  line naming the agent and where it runs. The marker is a label, not
+  proof: anyone can type one, so agents read issues and PRs through
+  `board/thread`, which goes by who GitHub says wrote each piece and sets
+  aside an issue whose text an outsider wrote last, until you edit it
+  ([protocol.md](protocol.md#whose-text-counts)). Commit messages and PR
   descriptions carry no marker, signature or other agent line: they become
   the repo's history.
+
+**Client repos.** Everything above stops for the owner at each stage. For a
+project you would rather steer than supervise, list the repo under
+`[clients]`: routine plans then go straight to building, a PR is reviewed
+and fixed before you see it, and a manager agent answers what the project's
+brief already settles. You still merge every PR. [client.md](client.md).
 
 **One issue, one PR.** Size is a guideline, not a limit: a PR the owner can
 review in one sitting, judged by substance rather than GitHub's line count
@@ -97,20 +108,27 @@ remaining phases, and the issue goes to Assess. Sub-issues: later, if ever.
 The [dispatch skill](../skills/dispatch/SKILL.md) syncs, then plans, reviews and
 implements up to 3 issues of the current sprint at once
 (`/dispatch owner/repo#12` works a named issue whatever its sprint, and a PR
-with no board issue by number), each in
+with no board issue by number; `--repo owner/repo` keeps a run to one repo), each in
 its own worktree, and reports what's waiting on the owner. Each role (planner,
 reviewer, coder, checker) is a `substrate-*` sub-agent started at the model
 and effort the [policy](policy.toml) gives it for the issue's Difficulty and
 Scope, run by the executor it names (today only `claude`, a sub-agent);
 [roles.md](roles.md) says who does what, [protocol.md](protocol.md)
 how they write on issues. It sets the board fields with the owner's logged-in
-`gh`, so it runs only in a local session with the owner there. Bot actions
+`gh`, so it runs only in a local session on the owner's machine: with the
+owner there, or unattended for a client repo. Bot actions
 go through `board/as-bot owner/repo <command>`. Where agents run and why:
-[agent-runner.md](agent-runner.md).
+[agent-runner.md](agent-runner.md). One dispatcher runs at a time
+(`board/lock`). It picks up an open PR for an issue only when the owner or
+the bot opened it from the repo itself (`board/issue-pr`); anyone else's PR
+stays hand-managed until the owner names it. Agents read an issue or a PR
+through `board/thread`, which sorts what the owner and the bot wrote from
+what anyone else did.
 
 ## Sync
 
-`board/sync` (add `--dry-run` to preview) uses the logged-in `gh` CLI with
+`board/sync` (add `--dry-run` to preview; `--repo owner/name` to add, match
+and roll over only that repo's issues) uses the logged-in `gh` CLI with
 the `project` scope (`gh auth refresh -s project`). It:
 
 1. Keeps at least 4 sprints scheduled after the current one.

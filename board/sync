@@ -7,7 +7,8 @@
    their Sprint values; it runs only when a sprint needs adding.
 2. Adds open issues from your repos (user/board.toml, [repos]) that are
    assigned to you or unassigned (skipping issues opened by bots, e.g.
-   Renovate).
+   Renovate, except your own bot: in a client repo the manager files issues
+   as it).
 3. Keeps Status matched, both ways, with your team boards ([[team_boards]])
    for issues on both; the newer change wins.
 4. Marks closed issues Done on the dashboard.
@@ -23,7 +24,15 @@ dispatcher and the owner set it) and never sets Status Blocked (set by hand;
 it maps to the team boards' In Progress).
 
 Uses the logged-in gh CLI (needs the `project` scope). Run with --dry-run to
-see what would change. Which board, team boards and repos: board/config.py.
+see what would change. --repo owner/name limits steps 2 to 6 to that one repo's
+issues (a standup for one project must not add, move or roll over the others);
+the sprint calendar is still kept. Which board, team boards and repos:
+board/config.py.
+
+    board/sync --sprints     change nothing: print the Sprint field's sprints as
+                             JSON ({"current": title or null, "sprints": [{id,
+                             title, startDate, duration, current, ended}]}),
+                             for setting an item's Sprint by id
 Offline tests: python3 -I board/test_sync.py
 """
 import json
@@ -59,7 +68,7 @@ carried: fieldValueByName(name: "Carried") {
 ITERATIONS = '''iterations { id title startDate duration }
   completedIterations { id title startDate duration }'''
 ISSUE = '''id number title url state
-  author { __typename }
+  author { __typename login }
   repository { nameWithOwner }
   assignees(first: 10) { nodes { login } }
   projectItems(first: 20) { nodes { id project { id } %s } }''' % STATUS
@@ -215,6 +224,16 @@ def roll_over(project, issues, today):
             set_value(project, issue["_mine"]["id"], project["carried_field"], {"number": count})
 
 
+def sprint_list(config, today):
+    """--sprints: every sprint, oldest first, saying which is current."""
+    now = current_iteration(config, today)
+    return {"current": now["title"] if now else None,
+            "sprints": [dict({k: it[k] for k in ("id", "title", "startDate", "duration")},
+                             current=bool(now) and it["id"] == now["id"],
+                             ended=end_of(it) <= today)
+                        for it in all_iterations(config)]}
+
+
 def paged(query, path, **variables):
     cursor = None
     while True:
@@ -302,18 +321,68 @@ def match_status(board, teams, issue, ref):
         set_status(board, mine["id"], "Backlog", ref + " new")
 
 
+def foreign_bot(author, bot_slug):
+    """Step 2: is this issue's author a bot other than the owner's own?"""
+    if not author or author["__typename"] != "Bot":
+        return False
+    login = (author.get("login") or "").removeprefix("app/").removesuffix("[bot]")
+    return not bot_slug or login.lower() != bot_slug.lower()
+
+
+def find_repo(repos, name):
+    """The [repos] key that names this repo: GitHub ignores case, so we do too."""
+    for repo in repos:
+        if repo.lower() == name.lower():
+            return repo
+    return None
+
+
+def in_repo(issue, repo):
+    return issue["repository"]["nameWithOwner"].lower() == repo.lower()
+
+
+def parse_args(args):
+    """(dry, repo), or None for anything this script doesn't know."""
+    dry, repo, rest = False, None, list(args)
+    while rest:
+        arg = rest.pop(0)
+        if arg == "--dry-run" and not dry:
+            dry = True
+        elif arg == "--repo" and repo is None and rest and not rest[0].startswith("-"):
+            repo = rest.pop(0)
+        else:
+            return None
+    return dry, repo
+
+
 def main():
     global BOARD, DRY
     args = sys.argv[1:]
     if args in (["-h"], ["--help"]):
         print(__doc__)
         return
-    if args not in ([], ["--dry-run"]):
+    parsed = (True, None) if args == ["--sprints"] else parse_args(args)
+    if parsed is None:
         # Anything else must not fall through to a live run.
-        sys.exit("usage: board/sync [--dry-run]")
-    DRY = bool(args)
+        sys.exit("usage: board/sync [--dry-run] [--repo owner/name] | --sprints")
+    DRY, only = parsed
+    if args == ["--sprints"]:
+        try:
+            sprint = load_project(*config.board(config.load()), dashboard=True).get("sprint")
+        except config.ConfigError as e:
+            sys.exit("sync: %s" % e)
+        if not sprint:
+            sys.exit("sync: the board has no Sprint iteration field (board/setup adds it)")
+        print(json.dumps(sprint_list(sprint["config"], date.today())))
+        return
     try:
         cfg = config.load()
+        if only is not None:
+            # Spelled as in [repos]; a different case must still match the
+            # board's items, or every issue would look new and lose its Status.
+            named, only = only, find_repo(cfg["repos"], only)
+            if only is None:
+                raise config.ConfigError("%s isn't in [repos] in your board.toml" % named)
         BOARD = config.board(cfg)
     except config.ConfigError as e:
         sys.exit("sync: %s" % e)
@@ -321,18 +390,20 @@ def main():
     board = load_project(*BOARD, dashboard=True)
     teams = [load_project(t["owner_type"], t["owner"], t["number"]) for t in cfg["team_boards"]]
     repos = list(cfg["repos"])
-    print("%s%s: %d repos" % ("[dry run] " if DRY else "", board["title"], len(repos)))
+    bot_slug = cfg["bot"]["slug"] if cfg["bot"]["configured"] else ""
+    print("%s%s: %s" % ("[dry run] " if DRY else "", board["title"],
+                        "only %s" % only if only else "%d repos" % len(repos)))
     today = date.today()  # local time: a sprint starts on the owner's day, not UTC's
     if board.get("sprint"):
         schedule_sprints(board, today)
     else:
         print("  No Sprint iteration field: not scheduling sprints.")
 
-    issues = {i["id"]: i for i in board_items(board["id"])}
-    for repo in repos:
+    issues = {i["id"]: i for i in board_items(board["id"]) if not only or in_repo(i, only)}
+    for repo in [only] if only else repos:
         for issue in open_issues(repo):
             logins = [a["login"] for a in issue["assignees"]["nodes"]]
-            if issue["author"] and issue["author"]["__typename"] == "Bot":
+            if foreign_bot(issue["author"], bot_slug):
                 continue  # e.g. Renovate's Dependency Dashboard
             if (not logins or me in logins) and issue["id"] not in issues:
                 item_id = add_to_board(board, issue)
@@ -349,7 +420,8 @@ def main():
                 set_status(board, mine["id"], "Done", ref + " closed")
             continue
         logins = [a["login"] for a in issue["assignees"]["nodes"]]
-        if issue["repository"]["nameWithOwner"] not in repos or (logins and me not in logins):
+        if (not find_repo(repos, issue["repository"]["nameWithOwner"])
+                or (logins and me not in logins)):
             stale.append("%s (%s)" % (ref, ", ".join(logins) or "repo not active"))
         match_status(board, teams, issue, ref)
 

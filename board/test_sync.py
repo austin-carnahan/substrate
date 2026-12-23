@@ -52,6 +52,16 @@ class Iterations(unittest.TestCase):
         self.assertEqual(sync.current_iteration(config, date(2026, 12, 21))["id"], "s2")
         self.assertEqual(sync.ended_ids(config, date(2026, 12, 21)), {"s0", "s1"})
 
+    def test_sprint_list(self):
+        got = sync.sprint_list(later_config(), date(2026, 12, 22))
+        self.assertEqual(got["current"], "Sprint 2")
+        self.assertEqual([s["title"] for s in got["sprints"]],
+                         ["Sprint %d" % n for n in range(6)])
+        self.assertEqual([s["title"] for s in got["sprints"] if s["ended"]],
+                         ["Sprint 0", "Sprint 1"])
+        self.assertEqual([s["id"] for s in got["sprints"] if s["current"]], ["s2"])
+        self.assertIsNone(sync.sprint_list(dashboard_config(), date(2027, 3, 1))["current"])
+
     def test_no_current(self):
         self.assertIsNone(sync.current_iteration(dashboard_config(), date(2027, 2, 1)))
 
@@ -233,6 +243,19 @@ class MatchStatus(unittest.TestCase):
         self.assertEqual(self.run_match(None), [("Dash", "item1", "Backlog")])
 
 
+class BotIssues(unittest.TestCase):
+    """Other bots' issues stay off the board; the owner's own bot's don't."""
+
+    def test_foreign_bot(self):
+        bot = lambda login: {"__typename": "Bot", "login": login}
+        self.assertFalse(sync.foreign_bot({"__typename": "User", "login": "octo"}, "octo-bots"))
+        self.assertFalse(sync.foreign_bot(None, "octo-bots"))  # a deleted account
+        self.assertTrue(sync.foreign_bot(bot("renovate"), "octo-bots"))
+        self.assertTrue(sync.foreign_bot(bot("renovate"), ""))  # no bot of your own
+        for login in ("octo-bots", "Octo-Bots", "octo-bots[bot]", "app/octo-bots"):
+            self.assertFalse(sync.foreign_bot(bot(login), "octo-bots"), login)
+
+
 class Arguments(unittest.TestCase):
     """A mistyped flag must never fall through to a live run."""
 
@@ -245,8 +268,31 @@ class Arguments(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(PATH), name),
                                *args], capture_output=True, text=True, env=env)
 
+    def test_parse_args(self):
+        self.assertEqual(sync.parse_args([]), (False, None))
+        self.assertEqual(sync.parse_args(["--dry-run"]), (True, None))
+        self.assertEqual(sync.parse_args(["--repo", "o/r"]), (False, "o/r"))
+        self.assertEqual(sync.parse_args(["--repo", "o/r", "--dry-run"]), (True, "o/r"))
+        for bad in (["--repo"], ["--repo", "--dry-run"], ["--dry-run", "--dry-run"],
+                    ["--repo", "a/b", "--repo", "c/d"], ["o/r"]):
+            self.assertIsNone(sync.parse_args(bad), bad)
+
+    def test_repo_names_ignore_case(self):
+        """A [repos] key spelled differently from GitHub's name is the same repo."""
+        self.assertEqual(sync.find_repo(["Octo/Game", "octo/lib"], "octo/game"), "Octo/Game")
+        self.assertIsNone(sync.find_repo(["Octo/Game"], "octo/other"))
+        item = {"repository": {"nameWithOwner": "octo/game"}}
+        self.assertTrue(sync.in_repo(item, "Octo/Game"))
+        self.assertFalse(sync.in_repo(item, "octo/lib"))
+
+    def test_only_a_repo_on_the_board(self):
+        out = self.run_script("sync", "--dry-run", "--repo", "octo/elsewhere")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("[repos]", out.stderr)
+
     def test_sync_rejects_unknown_arguments(self):
-        for args in (["--dryrun"], ["-n"], ["--dry-run", "extra"]):
+        for args in (["--dryrun"], ["-n"], ["--dry-run", "extra"], ["--repo"],
+                     ["--sprints", "--dry-run"], ["--sprints", "extra"]):
             out = self.run_script("sync", *args)
             self.assertNotEqual(out.returncode, 0, args)
             self.assertIn("usage", out.stderr)
