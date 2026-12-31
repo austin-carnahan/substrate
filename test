@@ -5,10 +5,11 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 failed=0
-for t in board/test_*.py test_install.py; do
+for t in board/test_*.py test_*.py; do
   echo "== $t"
-  python3 -I "$t" 2>&1 | tail -3 || true
-  [[ ${PIPESTATUS[0]} -eq 0 ]] || failed=1
+  # A passing file shows its last lines; a failing one shows everything.
+  if out=$(python3 -I "$t" 2>&1); then tail -3 <<<"$out"
+  else echo "$out"; failed=1; fi
 done
 bash -n install check-private board/as-bot board/app-token || failed=1
 (( failed )) && { echo "FAILED"; exit 1; }
