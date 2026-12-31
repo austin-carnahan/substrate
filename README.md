@@ -52,7 +52,7 @@ AGENTS.md          what every agent reads: the rules, and where things live
 install            set up, re-link, --check
 check-private      look for your details in the shared files before a commit
 test               run every offline test
-skills/            shared skills (dispatch, garmin-connect)
+skills/            shared skills (dispatch)
 board/             the agent queue: scripts, policy, roles, protocol, sprints
 examples/user/     the template for your folder
 user/              yours; ignored by git
