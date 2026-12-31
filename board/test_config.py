@@ -33,6 +33,8 @@ code = "~/src"
 [repos]
 "octo/one" = "push"
 "some-org/two" = "local"
+[clients]
+"octo/one" = 12
 [bot]
 slug = "octo-bots"
 app_id = 42
@@ -156,6 +158,16 @@ class Invalid(unittest.TestCase):
     def test_push_needs_a_bot(self):
         self.rejects('[repos]\n"octo/one" = "push"', "need a [bot]")
 
+    def test_clients(self):
+        bot = '[bot]\nslug = "b"\napp_id = 1\nuser_id = 2\nkeychain_service = "k"\n'
+        self.rejects('[clients]\n"octo/one" = 1', "isn't in [repos]")
+        self.rejects('[repos]\n"octo/one" = "local"\n[clients]\n"octo/one" = 1', "push mode")
+        self.rejects('[repos]\n"octo/one" = "push"\n[clients]\n"octo/one" = 0\n' + bot, "brief")
+        self.rejects('[repos]\n"octo/one" = "push"\n[clients]\n"octo/one" = "1"\n' + bot, "brief")
+        self.rejects('clients = "octo/one"', "[clients]")
+        with folder('[repos]\n"octo/one" = "push"\n[clients]\n"octo/one" = 3\n' + bot) as d:
+            self.assertEqual(config.load(d)["clients"], {"octo/one": 3})
+
     def test_half_a_bot(self):
         self.rejects('[bot]\nslug = "octo-bots"', "slug, app_id and user_id")
         self.rejects('[bot]\nslug = "b"\napp_id = 1\nuser_id = 2', "keychain_service or key_command")
@@ -178,6 +190,7 @@ class CommandLine(unittest.TestCase):
             self.assertEqual((out.returncode, out.stdout.strip()), (0, "octo"), out.stderr)
             self.assertEqual(self.run_cli(d, "--get", "board.number").stdout.strip(), "7")
             self.assertEqual(json.loads(self.run_cli(d, "--get", "repos").stdout)["octo/one"], "push")
+            self.assertEqual(json.loads(self.run_cli(d, "--get", "clients").stdout), {"octo/one": 12})
             self.assertEqual(json.loads(self.run_cli(d).stdout)["bot"]["login"], "octo-bots[bot]")
             self.assertEqual(self.run_cli(d, "--get", "owner.shoe").returncode, 1)
             self.assertEqual(self.run_cli(d, "--frobnicate").returncode, 2)

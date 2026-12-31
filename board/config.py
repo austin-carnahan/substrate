@@ -11,8 +11,9 @@ Two files, read here and nowhere else:
   board/policy.toml   committed, nothing private: tiers, executors, word
                       ceilings, limits.
   user/board.toml     yours, gitignored: who you are on GitHub, your board,
-                      your repos, the optional bot App. Its [policy] table
-                      overrides any policy.toml value.
+                      your repos, which of them are client repos, the
+                      optional bot App. Its [policy] table overrides any
+                      policy.toml value.
 
 Every setting has a default (DEFAULTS below), so an older board.toml keeps
 working when a setting is added. `version` in board.toml is the format's
@@ -53,6 +54,7 @@ DEFAULTS = {
     "team_boards": [],
     "paths": {"code": "~/Code", "worktrees": ""},
     "repos": {},
+    "clients": {},
     "bot": {"slug": "", "app_id": 0, "user_id": 0, "keychain_service": "",
             "keychain_account": "private-key", "key_command": ""},
     "policy": {},
@@ -97,7 +99,7 @@ def unknown_keys(raw, known=DEFAULTS, prefix=""):
         name = prefix + k
         if k not in known:
             found.append(name)
-        elif name in ("repos", "policy"):
+        elif name in ("repos", "clients", "policy"):
             continue  # free-form tables
         elif name == "team_boards":
             for i, t in enumerate(v if isinstance(v, list) else []):
@@ -151,7 +153,7 @@ def check(cfg, path):
     def number(v):
         return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
-    for table in ("owner", "board", "paths", "repos", "bot", "policy"):
+    for table in ("owner", "board", "paths", "repos", "clients", "bot", "policy"):
         need(isinstance(cfg[table], dict), "[%s] must be a table" % table)
     need(isinstance(cfg["team_boards"], list), "team_boards must be a list of tables")
     for name in ("login", "machine"):
@@ -172,6 +174,13 @@ def check(cfg, path):
              "repos: %r isn't owner/name" % repo)
         need(mode in MODES, "repos: %s is %r; it must be one of: %s"
              % (repo, mode, ", ".join(MODES)))
+    for repo, brief in cfg["clients"].items():
+        need(repo in cfg["repos"], "clients: %s isn't in [repos] (spell it the same way "
+             "in both)" % repo)
+        need(cfg["repos"][repo] == "push", "clients: %s must be in push mode (in local "
+             "mode every PR waits for you to push it)" % repo)
+        need(number(brief) and brief > 0, "clients: %s needs the number of its brief "
+             "issue (board/client.md, The brief)" % repo)
     bot = cfg["bot"]
     for name in ("slug", "keychain_service", "keychain_account", "key_command"):
         need(isinstance(bot[name], str), "bot.%s must be text" % name)
@@ -270,7 +279,7 @@ def report(cfg):
                          "branch). That's the intended way to start.")
         unset = [table if not isinstance(value, dict) or not value else "%s.%s" % (table, key)
                  for table, value in DEFAULTS.items()
-                 if table not in ("version", "policy", "bot", "team_boards", "repos")
+                 if table not in ("version", "policy", "bot", "team_boards", "repos", "clients")
                  for key in (value if isinstance(value, dict) and value else [None])
                  if (table not in raw if key is None else key not in raw.get(table, {}))]
         if unset:

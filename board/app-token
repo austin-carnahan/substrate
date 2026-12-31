@@ -7,6 +7,9 @@
 set -euo pipefail
 
 repo=${1:?usage: app-token owner/repo}
+# The name goes into a URL and a JSON body below, so it must be only a name.
+[[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || {
+  echo "app-token: not a repo name (owner/repo): $repo" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 setting() { python3 "$here/config.py" --get "$1"; }
 

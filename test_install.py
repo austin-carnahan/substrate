@@ -53,10 +53,11 @@ class Install(unittest.TestCase):
         self.assertEqual(os.readlink(self.path(".codex", "AGENTS.md")),
                          self.path(".substrate", "AGENTS.md"))
         for tool in (".claude", ".agents"):
-            skill = self.path(tool, "skills", "dispatch")
-            self.assertEqual(os.readlink(skill), self.path(".substrate", "skills", "dispatch"))
-            self.assertTrue(os.path.isfile(os.path.join(skill, "SKILL.md")))
-        for role in ("planner", "reviewer", "coder", "checker"):
+            for name in ("dispatch", "sprint", "board"):
+                skill = self.path(tool, "skills", name)
+                self.assertEqual(os.readlink(skill), self.path(".substrate", "skills", name))
+                self.assertTrue(os.path.isfile(os.path.join(skill, "SKILL.md")))
+        for role in ("planner", "reviewer", "coder", "checker", "manager"):
             self.assertTrue(os.path.isfile(self.path(".claude", "agents", "substrate-%s.md" % role)))
 
     def test_twice_changes_nothing(self):

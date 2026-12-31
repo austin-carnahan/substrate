@@ -8,7 +8,9 @@ every agent tool on your machine (Claude Code, Codex, others):
 - **notes** that hold across projects, and **skills** every tool can use;
 - **the board**: an agent queue on a GitHub Project. You set a field on an
   issue; agents plan it, review the plan, implement it and open a PR, and
-  everything stops for your review.
+  everything stops for your review. For a project you'd rather steer than
+  supervise, **client mode** lets agents run its sprints: you set the
+  goals, see what was built and merge.
 
 The tool is this repo. Everything about you lives in one folder, `user/`,
 which git ignores, so you can pull updates and contribute changes without
@@ -33,7 +35,8 @@ Linux should work.
 3. The board is optional. To use it, follow "Setting it up" in
    [board/README.md](board/README.md): `board/setup` creates the GitHub
    Project, then you list your repos in `user/board.toml`, in `local` mode
-   to start with. The bot App is optional too.
+   to start with. The bot App is optional too. Or ask an agent: the `board`
+   skill explains how it all works and makes settings changes for you.
 4. `./install --check` says what's still missing.
 5. Open a new agent session in any project and ask what it knows about you.
 
@@ -52,7 +55,7 @@ AGENTS.md          what every agent reads: the rules, and where things live
 install            set up, re-link, --check
 check-private      look for your details in the shared files before a commit
 test               run every offline test
-skills/            shared skills (dispatch)
+skills/            shared skills (dispatch, sprint, board)
 board/             the agent queue: scripts, policy, roles, protocol, sprints
 examples/user/     the template for your folder
 user/              yours; ignored by git

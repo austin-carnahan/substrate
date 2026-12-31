@@ -15,7 +15,7 @@
 # Bump `version` on every change; run-spec echoes it as policy_version.
 # Check: python3 -I board/test_run_spec.py (its expected tables change too).
 
-version = 3
+version = 4
 
 # Values the board's fields can take, in order. A blank field gets the default.
 difficulties = ["Routine", "Standard", "Hard", "Moonshot"]
@@ -47,21 +47,38 @@ kind = "subagent"
 # Per role: its one executor, and the starting tier by Difficulty. Fable (5, 6)
 # needs Moonshot, or an explicit exception: run-spec --tier N --reason "...",
 # on the owner's say-so.
+#
+# `skills` names skills the role loads before it starts (the dispatcher puts
+# them in the agent's brief). Empty here on purpose: which skills your agents
+# use is your choice, so list them under [policy.roles.<role>] in
+# user/board.toml. They must already be installed where your agent tool finds
+# skills; prefer short, instructions-only ones you have read (board/roles.md).
 [roles.planner]
 executor = "claude"
 tier = { Routine = 1, Standard = 2, Hard = 3, Moonshot = 5 }
+skills = []
 
 [roles.reviewer]
 executor = "claude"
 tier = { Routine = 1, Standard = 2, Hard = 3, Moonshot = 5 }
+skills = []
 
 [roles.coder]
 executor = "claude"
 tier = { Routine = 1, Standard = 2, Hard = 3, Moonshot = 4 }
+skills = []
 
 [roles.checker]
 executor = "claude"
 tier = { Routine = 1, Standard = 1, Hard = 1, Moonshot = 1 }
+skills = []
+
+# The manager decides for the owner in client repos (board/client.md), so it
+# starts stronger than the work it rules on.
+[roles.manager]
+executor = "claude"
+tier = { Routine = 2, Standard = 3, Hard = 3, Moonshot = 3 }
+skills = []
 
 # The dispatcher's own session, whatever the issue.
 [dispatcher]
@@ -78,7 +95,9 @@ Moonshot = { XS = "Detailed", S = "Research", M = "Research", L = "Research" }
 # Word ceilings per depth and artifact: aim under them. Never a quota or a
 # template, and never a reason to drop a critical finding (board/protocol.md).
 # research = the research-notes comment; pr = the PR description;
-# dispatcher = a dispatcher comment; checker = a checker answer.
+# dispatcher = a dispatcher comment; checker = a checker answer;
+# manager = a manager's decision comment; report = a sprint status or weekly
+# review comment on a client repo's brief.
 [max_words.Brief]
 plan = 400
 review = 200
@@ -86,6 +105,8 @@ research = 200
 pr = 200
 dispatcher = 80
 checker = 100
+manager = 100
+report = 300
 
 [max_words.Normal]
 plan = 800
@@ -94,6 +115,8 @@ research = 400
 pr = 400
 dispatcher = 120
 checker = 150
+manager = 150
+report = 500
 
 [max_words.Detailed]
 plan = 1500
@@ -102,6 +125,8 @@ research = 800
 pr = 600
 dispatcher = 150
 checker = 150
+manager = 200
+report = 700
 
 [max_words.Research]
 plan = 2500
@@ -110,6 +135,8 @@ research = 2500
 pr = 800
 dispatcher = 200
 checker = 200
+manager = 250
+report = 900
 
 # Enforced now. At a model usage limit (the weekly Fable limit included) or
 # any prompt to use usage credits: start nothing new, decline credits, report
@@ -118,15 +145,31 @@ checker = 200
 action = "pause"
 accept_usage_credits = false
 
-# Dispatcher preflight (board/leftovers --disk): below this much free disk, take
-# no new Implement items (their worktrees install dependencies). Plan items
-# and fixing an open PR still run.
+# Dispatcher preflight. min_free_gb (board/leftovers --disk): below this much
+# free disk, take no new Implement items (their worktrees install
+# dependencies); Plan items and fixing an open PR still run. review_limit: PRs
+# waiting for the owner's review per repo, before a new one is opened.
+# lock_stale_hours: a dispatcher lock older than this belongs to a run that
+# died, and the next run takes it over (board/lock).
 [preflight]
 min_free_gb = 25
+review_limit = 2
+lock_stale_hours = 6
 
-# Round two (not enforced yet): limits for automated escalation.
+# Client repos ([clients] in user/board.toml): what the dispatcher does itself
+# instead of stopping at Assess. board/client.md explains each.
+[client]
+approves = ["Routine", "Standard"]  # a reviewer-approved plan at these Difficulties goes straight to Implement
+fix_rounds = 2          # review-and-fix rounds on a PR before it comes to the owner
+review_limit = 4        # replaces preflight.review_limit in a client repo
+blocked_retries = 1     # later runs that try a `blocked` item again before it comes to the owner
+passes = 2              # passes over the queue in one standup
+added_per_sprint = 2    # enabling issues the manager may add to a running sprint itself
+added_max_scope = "M"   # ... each no bigger than this
+
+# Escalation, in client repos: on `escalation_requested` the dispatcher asks
+# run-spec --escalate for the role's next tier up, once per stage. Above
+# max_tier it always goes to the owner. Everywhere else escalation goes to the
+# owner.
 [escalation]
-enforced = false
-max_steps_per_stage = 1
-max_retries_per_tier = 1
-fable_needs_owner = true
+max_tier = 4

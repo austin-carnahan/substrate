@@ -11,8 +11,8 @@ version = 1
 # Your GitHub login: agents mention it when work is waiting for you, and
 # treat comments from it as your feedback. Blank: whoever `gh` is logged in as.
 login = ""
-# Where agents say they ran, in the line that signs their comments.
-# Blank: this machine's hostname.
+# This machine's name, written into the dispatcher's lock so a second run can
+# say where the first is. Blank: this machine's hostname.
 machine = ""
 
 [board]
@@ -39,6 +39,12 @@ worktrees = ""          # where agents' worktrees go; blank: <code>/.worktrees
 # Start with local.
 [repos]
 # "you/your-repo" = "local"
+
+# Client repos: ones where agents run the sprint for you and you act as the
+# client (board/client.md). Each names its brief issue. A client repo must be
+# in push mode. Leave this empty to review every plan and PR yourself.
+[clients]
+# "you/your-repo" = 1
 
 # Optional: a GitHub App that agents commit, push and comment as, so their
 # work isn't under your name and you can review their PRs. See
