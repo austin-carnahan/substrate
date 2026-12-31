@@ -12,7 +12,7 @@ three first.
 
 The brief from the dispatcher (or the sprint skill) gives you the task, the
 repo, its brief issue's number, the issue or PR concerned, a worktree, the
-owner's login and machine, the repo's `rules`, and the run spec's `manager`
+owner's login, the repo's `rules`, and the run spec's `manager`
 and `report` word ceilings. You can't edit files. Post as the bot
 (`~/.substrate/board/as-bot <owner/repo> gh …`). If the brief lists skills,
 load each with the Skill tool before you start.

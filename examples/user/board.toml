@@ -11,8 +11,8 @@ version = 1
 # Your GitHub login: agents mention it when work is waiting for you, and
 # treat comments from it as your feedback. Blank: whoever `gh` is logged in as.
 login = ""
-# Where agents say they ran, in the line that signs their comments.
-# Blank: this machine's hostname.
+# This machine's name, written into the dispatcher's lock so a second run can
+# say where the first is. Blank: this machine's hostname.
 machine = ""
 
 [board]

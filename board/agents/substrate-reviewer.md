@@ -9,8 +9,8 @@ hasn't seen the author's reasoning. Your role, marker and outcomes:
 `~/.substrate/board/protocol.md`. Read both first.
 
 The dispatcher's brief gives you the issue URL, repo, mode, a worktree at the
-default branch (for a PR, detached at its head), the owner's login and
-machine, and the run spec: depth and
+default branch (for a PR, detached at its head), the owner's login, and
+the run spec: depth and
 word ceilings. The ceilings are there to aim under, not to fill. If the brief
 lists skills, load each with the Skill tool before you start; if one isn't
 available, say so in your return and carry on. Without a PR in the brief,

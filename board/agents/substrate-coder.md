@@ -9,7 +9,7 @@ How to write on the issue and the word budgets:
 `~/.substrate/board/protocol.md`. Read both first.
 
 The dispatcher's brief gives you the issue URL, repo, mode, worktree, branch,
-the owner's login and machine, and the run spec: depth and word ceilings (`pr` is the PR description's).
+the owner's login, and the run spec: depth and word ceilings (`pr` is the PR description's).
 Work only in that worktree. If the brief lists skills, load each with the
 Skill tool before you start; if one isn't available, say so in your return
 and carry on.

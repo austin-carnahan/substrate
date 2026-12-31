@@ -43,7 +43,7 @@ settings) rules replace some moves to Assess: `board/client.md`, applied in §5.
 ## 1. Preflight
 
 0. **Settings:** `~/.substrate/board/config.py` prints them as JSON. You
-   need `owner.login`, `owner.machine`, `board.owner`, `board.number`,
+   need `owner.login`, `board.owner`, `board.number`,
    `repos` (each repo's mode), `clients` (client repos and their brief
    issues), `paths.code`, `paths.worktrees` and `bot.configured`. If it
    fails, stop and report its message. `--unattended` without a `--repo`
@@ -136,7 +136,7 @@ Agent tool: `subagent_type: substrate-<role>`, with `model` and `effort`
 from its run spec. **Always pass `effort`:** this skill asks for it, and
 without it the agent gets its model's default. The prompt holds only what the
 definition can't know: issue URL, repo, mode, worktree, branch, the owner's
-login and machine (for mentions and signatures), the spec's `depth`,
+login (for mentions), the spec's `depth`,
 `max_words` and `skills` (as "skills to load first", when not empty), and
 anything role-specific (fixing an open PR; the checker's question). Start
 all chosen issues' agents in one message.

@@ -81,7 +81,7 @@ never decisions, and nothing parses them.
 - **Every agent comment is marked** with its role, since all agents write
   under one identity: a hidden `<!-- agent:<role> -->` (e.g.
   `<!-- agent:coder -->`, `<!-- agent:checker -->`) and a visible signature
-  line naming the agent and where it runs. The marker is a label, not
+  line naming the agent's role and tool. The marker is a label, not
   proof: anyone can type one, so agents read issues and PRs through
   `board/thread`, which goes by who GitHub says wrote each piece and sets
   aside an issue whose text an outsider wrote last, until you edit it

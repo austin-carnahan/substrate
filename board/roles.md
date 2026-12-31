@@ -132,8 +132,9 @@ read issues and PRs through `board/thread`, which goes by who GitHub says
 wrote each piece ([protocol.md](protocol.md#whose-text-counts)). Every
 comment (on an issue or a PR, reviews included) and issue-body
 section an agent writes starts with its hidden marker and ends with a
-visible line, `— <role> agent (Claude Code, <machine>)`; `<machine>` is
-`owner.machine` in the settings, and the dispatcher's brief gives it.
+visible line, `— <role> agent (Claude Code)`. It names the role and the
+tool and nothing else: no machine, login or person. A comment on a public
+repo is public, and `./check-private` reads only the files git tracks.
 
 **Commit messages and PR descriptions carry none of this:** no marker, no
 signature, no "prepared by", "co-authored-by" or "generated with" line,
